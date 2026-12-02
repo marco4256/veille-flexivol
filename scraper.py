@@ -274,9 +274,15 @@ with sync_playwright() as p:
             nom_fichier_capture = f"{date_jour}_{code_dep_court}_{code_arr_court}_aller-{d_aller_iso}.png"
             chemin_capture = os.path.join(dossier_captures, nom_fichier_capture)
 
-            dt_aller_debut = datetime.strptime(d_aller_iso, "%Y-%m-%d")
+            def convertir_date(d_str):
+                d_str = d_str.strip()
+                if "/" in d_str:
+                    return datetime.strptime(d_str, "%d/%m/%Y")
+                return datetime.strptime(d_str, "%Y-%m-%d")
+
+            dt_aller_debut = convertir_date(d_aller_iso)
             dt_aller_fin = dt_aller_debut + timedelta(days=3)
-            dt_retour_debut = datetime.strptime(d_retour_iso, "%Y-%m-%d")
+            dt_retour_debut = convertir_date(d_retour_iso)
             dt_retour_fin = dt_retour_debut + timedelta(days=3)
 
             d_aller_debut_fr = dt_aller_debut.strftime("%d/%m/%Y")
