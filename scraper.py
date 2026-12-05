@@ -156,22 +156,27 @@ def remplir_aero(page, est_dest, code, ville):
     ch.click(force=True)
     page.wait_for_timeout(200)
     ch.fill("")
-    ch.type(ville if len(ville) >= 3 else code, delay=80)
+    terme = ville if len(ville) >= 3 else code
+    ch.type(terme, delay=80)
     page.wait_for_timeout(1800)
-    for c in page.locator(f"text='[{code}]'").all():
-        box = c.bounding_box()
-        if box and box["y"] > 180:
-            if (not est_dest and box["x"] < 650) or (est_dest and box["x"] > 450):
-                c.click(force=True)
+
+    items = page.locator("li:visible, div[role='option']:visible, div[class*='item']:visible, div[class*='option']:visible").all()
+    for it in items:
+        try:
+            box = it.bounding_box()
+            txt = it.inner_text() or ""
+            if box and box["y"] > 180 and re.search(rf"\b{re.escape(code)}\b", txt):
+                it.click(force=True)
                 page.wait_for_timeout(500)
                 return
-    ch.fill("")
-    ch.type(code, delay=100)
-    page.wait_for_timeout(1800)
-    for c in page.locator(f"text='[{code}]'").all():
-        box = c.bounding_box()
+        except Exception:
+            continue
+
+    badge = page.locator(f"text='{code}'").all()
+    for b in badge:
+        box = b.bounding_box()
         if box and box["y"] > 180:
-            c.click(force=True)
+            b.click(force=True)
             page.wait_for_timeout(500)
             return
 
@@ -183,14 +188,15 @@ def activer_flex(page):
         if nb_f >= 2:
             return
         for t in page.locator("text='Dates flexibles'").all():
-            bx = t.bounding_box()
-            if bx:
-                parent = t.locator("..")
-                sw = parent.locator("button, input, label, span, div").first
-                if sw.count() > 0:
-                    sw.click(force=True)
-                page.mouse.click(bx["x"] - 18, bx["y"] + bx["height"] / 2)
+            sib = t.locator("xpath=preceding-sibling::*[1]")
+            if sib.count() > 0:
+                sib.click(force=True)
                 page.wait_for_timeout(400)
+            else:
+                bx = t.bounding_box()
+                if bx:
+                    page.mouse.click(bx["x"] - 20, bx["y"] + bx["height"] / 2)
+                    page.wait_for_timeout(400)
 
 
 def sel_dates(page, est_retour, dt1, dt2):
