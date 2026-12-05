@@ -11,6 +11,9 @@ TOKEN = os.environ["SHEET_TOKEN"]
 resp = requests.get(f"{WEBHOOK_URL}?token={TOKEN}", timeout=30)
 resp.raise_for_status()
 data = resp.json()
+
+print("DEBUG JSON RECU:", str(data)[:500])
+
 departs = data.get("departs", [])
 destinations = data.get("destinations", [])
 date_jour = datetime.now().strftime("%Y-%m-%d")
@@ -53,9 +56,19 @@ IATA = {
 }
 
 
+def get_val(row, cles):
+    if not isinstance(row, dict):
+        return ""
+    for k, v in row.items():
+        k_norm = re.sub(r"[^a-z0-9]", "", str(k).lower())
+        if k_norm in cles and str(v or "").strip():
+            return str(v).strip()
+    return ""
+
+
 def parser_date(valeur):
     s = str(valeur or "").strip()[:10]
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
         try:
             return datetime.strptime(s, fmt)
         except ValueError:
@@ -245,4 +258,218 @@ def selectionner_plage_calendrier(page, idx, dt_deb, dt_fin):
             for sh in sels_h:
                 loc_h = page.locator(sh).first
                 if loc_h.count() > 0 and loc_h.is_visible():
-                    header_txt = loc_h
+                    header_txt = loc_h.inner_text().strip().lower()
+                    break
+
+            mois_num = 0
+            for m_nom, m_val in MOIS_FR.items():
+                if m_nom in header_txt:
+                    mois_num = m_val
+                    break
+            m_an = re.search(r"(20\d{2})", header_txt)
+            annee_num = int(m_an.group(1)) if m_an else 0
+
+            if mois_num == dt_c.month and annee_num == dt_c.year:
+                break
+
+            sel_n = (
+                ".ui-datepicker-next:visible, "
+                "button[aria-label*='suivant' i]:visible, "
+                "button[aria-label*='next' i]:visible, "
+                "button:has-text('›'):visible, "
+                "button:has-text('>'):visible"
+            )
+            btn_next = page.locator(sel_n).first
+            if btn_next.count() > 0:
+                btn_next.click(force=True)
+                page.wait_for_timeout(300)
+            else:
+                break
+
+        sel_j = (
+            f".ui-datepicker-calendar:visible "
+            f"td[data-month='{dt_c.month - 1}'][data-year='{dt_c.year}'] "
+            f"a:text-is('{dt_c.day}'), "
+            f".ui-datepicker-calendar:visible td a:text-is('{dt_c.day}'), "
+            f"table:visible td button:text-is('{dt_c.day}'), "
+            f"[role='gridcell']:visible button:text-is('{dt_c.day}')"
+        )
+        jour_loc = page.locator(sel_j).first
+        if jour_loc.count() > 0:
+            jour_loc.click(force=True)
+            page.wait_for_timeout(400)
+
+
+with sync_playwright() as p:
+    cles_code = {"code", "aeroport", "ville", "depart", "destination"}
+    cles_da = {"datealler", "aller", "datedepart", "debut"}
+    cles_dr = {"dateretour", "retour", "fin"}
+
+    derniere_a, derniere_r = "", ""
+    for row in destinations:
+        da = get_val(row, cles_da)
+        dr = get_val(row, cles_dr)
+        if da and dr:
+            derniere_a, derniere_r = da, dr
+            break
+
+    print(f"Nb departs: {len(departs)}, Nb destinations: {len(destinations)}")
+    print(f"Dates par defaut: aller={derniere_a}, retour={derniere_r}")
+
+    for dep_row in departs:
+        dep = get_val(dep_row, cles_code)
+        if not dep:
+            continue
+        cur_a, cur_r = derniere_a, derniere_r
+
+        for dest_row in destinations:
+            arr = get_val(dest_row, cles_code)
+            if not arr:
+                continue
+            if get_val(dest_row, cles_da):
+                cur_a = get_val(dest_row, cles_da)
+            if get_val(dest_row, cles_dr):
+                cur_r = get_val(dest_row, cles_dr)
+
+            dt_a_deb = parser_date(cur_a)
+            dt_r_deb = parser_date(cur_r)
+            if not dt_a_deb or not dt_r_deb:
+                print(f"IGNORE {dep} -> {arr}: dates invalides ({cur_a}, {cur_r})")
+                continue
+
+            print(f"TRAITEMENT: {dep} -> {arr} ({cur_a} / {cur_r})")
+            m_dep = re.search(r"\[([A-Z]{3})\]", dep)
+            c_dep = m_dep.group(1) if m_dep else re.sub(r"\W", "", dep)[:6]
+            m_arr = re.search(r"\[([A-Z]{3})\]", arr)
+            c_arr = m_arr.group(1) if m_arr else re.sub(r"\W", "", arr)[:6]
+
+            ville_dep = dep.split(",")[0].strip()
+            ville_arr = arr.split(",")[0].strip()
+
+            d_iso = dt_a_deb.strftime("%Y-%m-%d")
+            png = os.path.join(rep, f"{date_jour}_{c_dep}_{c_arr}_aller-{d_iso}.png")
+
+            dt_a_fin = dt_a_deb + timedelta(days=3)
+            dt_r_fin = dt_r_deb + timedelta(days=3)
+            d1 = f"{dt_a_deb.strftime('%d/%m/%Y')} au {dt_a_fin.strftime('%d/%m/%Y')}"
+            d2 = f"{dt_r_deb.strftime('%d/%m/%Y')} au {dt_r_fin.strftime('%d/%m/%Y')}"
+            info_dates = f"{d1} / {d2}"
+
+            prix_min, d_a_ret, d_r_ret = "Non trouvé", "", ""
+            comp_ret, ag_ret = "", ""
+
+            for tentative in range(4):
+                browser, context, page = creer_session(p)
+                try:
+                    url = "https://www.flexivol.fr/"
+                    page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                    page.wait_for_timeout(2500)
+                    fermer_cookies(page)
+
+                    onglet_ar = page.locator("text='Aller-retour'").first
+                    if onglet_ar.count() > 0 and onglet_ar.is_visible():
+                        onglet_ar.click(force=True)
+                        page.wait_for_timeout(400)
+
+                    remplir_aeroport(page, 0, c_dep, ville_dep)
+                    remplir_aeroport(page, 1, c_arr, ville_arr)
+
+                    champ_arr = page.locator("input[type='text']:visible").nth(1)
+                    if c_arr not in (champ_arr.input_value() or ""):
+                        if tentative < 3:
+                            time.sleep(4)
+                            continue
+
+                    selectionner_plage_calendrier(page, 0, dt_a_deb, dt_a_fin)
+                    page.wait_for_timeout(400)
+                    selectionner_plage_calendrier(page, 1, dt_r_deb, dt_r_fin)
+                    page.wait_for_timeout(400)
+
+                    handles = page.locator(".ui-slider-handle:visible")
+                    if handles.count() >= 2:
+                        handles.nth(0).click(force=True)
+                        for _ in range(15):
+                            page.keyboard.press("ArrowLeft")
+                        handles.nth(1).click(force=True)
+                        for _ in range(30):
+                            page.keyboard.press("ArrowRight")
+                        page.wait_for_timeout(300)
+
+                    sel_btn = (
+                        "button:has-text('Comparer les prix'):visible, "
+                        "button:has-text('Comparer'):visible"
+                    )
+                    btn = page.locator(sel_btn).first
+                    nb_pages = len(context.pages)
+                    btn.click(force=True)
+                    page.wait_for_timeout(4000)
+
+                    if len(context.pages) > nb_pages:
+                        page = context.pages[-1]
+                        page.wait_for_load_state("domcontentloaded", timeout=30000)
+
+                    if "Insufficient Storage" in page.content():
+                        if tentative < 3:
+                            time.sleep(15 * (tentative + 1))
+                            continue
+                        prix_min = "Erreur serveur Flexivol (507 Storage)"
+                        clip = {"x": 0, "y": 0, "width": 1280, "height": 1400}
+                        page.screenshot(path=png, clip=clip)
+                        break
+
+                    page.wait_for_selector("table td", timeout=60000)
+                    page.wait_for_timeout(15000)
+
+                    y_a = str(dt_a_deb.year)
+                    y_r = str(dt_r_deb.year)
+                    best = analyser_grille(page, y_a, y_r)
+                    hauteur_clip = 1350
+
+                    if best:
+                        prix_min = f"{best['prix']} €"
+                        d_a_ret = best["date_a"]
+                        d_r_ret = best["date_r"]
+
+                        tr = page.locator("table tr").nth(best["row"])
+                        cellule = tr.locator("th, td").nth(best["col"])
+                        cellule.scroll_into_view_if_needed()
+                        cellule.click(force=True)
+                        page.wait_for_timeout(5000)
+
+                        bandeau = page.locator("text='Détails des résultats'").first
+                        if bandeau.count() > 0:
+                            bandeau.scroll_into_view_if_needed()
+                            page.wait_for_timeout(1000)
+
+                        page.evaluate("window.scrollTo(0, 1000)")
+                        page.wait_for_timeout(1000)
+                        page.evaluate("window.scrollTo(0, 0)")
+                        page.wait_for_timeout(1000)
+
+                        comp_ret, ag_ret, hauteur_clip = extraire_offre(page)
+
+                    clip = {"x": 0, "y": 0, "width": 1280, "height": hauteur_clip}
+                    page.screenshot(path=png, clip=clip, animations="disabled")
+                    break
+
+                except Exception as e:
+                    if tentative < 3:
+                        time.sleep(10)
+                        continue
+                    try:
+                        clip = {"x": 0, "y": 0, "width": 1280, "height": 1350}
+                        page.screenshot(path=png, clip=clip)
+                    except Exception:
+                        pass
+                    prix_min = f"Erreur: {str(e)[:45]}"
+                    break
+                finally:
+                    context.close()
+                    browser.close()
+
+            row_data = [
+                date_jour, dep, arr, info_dates, prix_min,
+                d_a_ret, d_r_ret, comp_ret, ag_ret
+            ]
+            requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": row_data}, timeout=30)
+            time.sleep(10)
