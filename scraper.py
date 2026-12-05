@@ -185,10 +185,52 @@ def fermer_cookies(page):
             break
 
 
+def activer_dates_flexibles(page):
+    labels = page.locator("label:has-text('Dates flexibles'):visible")
+    for i in range(labels.count()):
+        lbl = labels.nth(i)
+        for_id = lbl.get_attribute("for")
+        if for_id:
+            cb = page.locator(f"#{for_id}")
+            if cb.count() > 0 and not cb.is_checked():
+                lbl.click(force=True)
+                page.wait_for_timeout(400)
+        else:
+            cb = lbl.locator("input[type='checkbox']")
+            if cb.count() > 0 and not cb.is_checked():
+                lbl.click(force=True)
+                page.wait_for_timeout(400)
+
+
+def ajuster_duree_sejour(page, jours_min, jours_max):
+    """Écarte les poignées du curseur 'Durée du séjour' (jQuery UI slider) si présent."""
+    handles = page.locator(".ui-slider-handle:visible")
+    if handles.count() >= 2:
+        h_gauche = handles.nth(0)
+        h_droite = handles.nth(1)
+        h_gauche.click(force=True)
+        for _ in range(15):
+            page.keyboard.press("ArrowLeft")
+        h_droite.click(force=True)
+        for _ in range(30):
+            page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(300)
+
+
 def selectionner_plage_calendrier(page, index_champ, dt_debut, dt_fin):
-    champ = page.locator("input[placeholder*='→'], input[value*='→']").nth(index_champ)
-    if champ.count() == 0:
+    champs_fleche = page.locator("input:visible").filter(has_text="")
+    cibles = []
+    for i in range(champs_fleche.count()):
+        val = champs_fleche.nth(i).input_value() or ""
+        ph = champs_fleche.nth(i).get_attribute("placeholder") or ""
+        if "→" in val or "→" in ph or re.search(r"\d{2}/\d{2}/\d{4}", val):
+            cibles.append(champs_fleche.nth(i))
+
+    if index_champ < len(cibles):
+        champ = cibles[index_champ]
+    else:
         champ = page.locator("input:visible").nth(2 + index_champ)
+
     champ.click(force=True)
     page.wait_for_selector(".ui-datepicker-calendar:visible", timeout=10000)
 
@@ -254,3 +296,119 @@ with sync_playwright() as p:
 
             nom_png = f"{date_jour}_{code_dep}_{code_arr}_aller-{dt_a_deb.strftime('%Y-%m-%d')}.png"
             chemin_capture = os.path.join(dossier_captures, nom_png)
+
+            dt_a_fin = dt_a_deb + timedelta(days=3)
+            dt_r_fin = dt_r_deb + timedelta(days=3)
+            info_dates = f"{dt_a_deb.strftime('%d/%m/%Y')} au {dt_a_fin.strftime('%d/%m/%Y')} / {dt_r_deb.strftime('%d/%m/%Y')} au {dt_r_fin.strftime('%d/%m/%Y')}"
+
+            prix_min, d_a_ret, d_r_ret, comp_ret, ag_ret = "Non trouvé", "", "", "", ""
+
+            for tentative in range(4):
+                browser, context, page = creer_session(p)
+                try:
+                    page.goto("https://www.flexivol.fr/", wait_until="domcontentloaded", timeout=60000)
+                    page.wait_for_timeout(2500)
+                    fermer_cookies(page)
+
+                    champ_dep = page.locator("input:visible").nth(0)
+                    champ_dep.click(force=True)
+                    page.keyboard.press("Control+A")
+                    page.keyboard.press("Backspace")
+                    champ_dep.type(saisie_dep, delay=50)
+                    page.wait_for_timeout(1200)
+                    page.keyboard.press("ArrowDown")
+                    page.keyboard.press("Enter")
+                    page.wait_for_timeout(500)
+
+                    champ_arr = page.locator("input:visible").nth(1)
+                    champ_arr.click(force=True)
+                    page.keyboard.press("Control+A")
+                    page.keyboard.press("Backspace")
+                    champ_arr.type(saisie_arr, delay=50)
+                    page.wait_for_timeout(1200)
+                    page.keyboard.press("ArrowDown")
+                    page.keyboard.press("Enter")
+                    page.wait_for_timeout(600)
+
+                    if code_arr not in champ_arr.input_value():
+                        if tentative < 3:
+                            time.sleep(4)
+                            continue
+
+                    activer_dates_flexibles(page)
+                    selectionner_plage_calendrier(page, 0, dt_a_deb, dt_a_fin)
+                    page.wait_for_timeout(400)
+                    selectionner_plage_calendrier(page, 1, dt_r_deb, dt_r_fin)
+                    page.wait_for_timeout(400)
+
+                    jours_min = max(1, (dt_r_deb - dt_a_fin).days)
+                    jours_max = max(jours_min + 1, (dt_r_fin - dt_a_deb).days)
+                    ajuster_duree_sejour(page, jours_min, jours_max)
+
+                    btn = page.locator("button:has-text('Comparer les prix'):visible, button:has-text('Comparer'):visible, button[type='submit']:visible").first
+                    nb_pages = len(context.pages)
+                    btn.click(force=True)
+                    page.wait_for_timeout(4000)
+
+                    if len(context.pages) > nb_pages:
+                        page = context.pages[-1]
+                        page.wait_for_load_state("domcontentloaded", timeout=30000)
+
+                    if "Insufficient Storage" in page.content():
+                        if tentative < 3:
+                            time.sleep(15 * (tentative + 1))
+                            continue
+                        prix_min = "Erreur serveur Flexivol (507 Storage)"
+                        page.screenshot(path=chemin_capture, clip={"x": 0, "y": 0, "width": 1280, "height": 1400})
+                        break
+
+                    page.wait_for_selector("table td", timeout=60000)
+                    page.wait_for_timeout(15000)
+
+                    best = analyser_grille(page, str(dt_a_deb.year), str(dt_r_deb.year))
+                    hauteur_clip = 1350
+
+                    if best:
+                        prix_min = f"{best['prix']} €"
+                        d_a_ret = best["date_a"]
+                        d_r_ret = best["date_r"]
+
+                        cellule = page.locator("table tr").nth(best["row"]).locator("th, td").nth(best["col"])
+                        cellule.scroll_into_view_if_needed()
+                        cellule.click(force=True)
+                        page.wait_for_timeout(5000)
+
+                        bandeau = page.locator("text='Détails des résultats'").first
+                        if bandeau.count() > 0:
+                            bandeau.scroll_into_view_if_needed()
+                            page.wait_for_timeout(1000)
+
+                        page.evaluate("window.scrollTo(0, 1000)")
+                        page.wait_for_timeout(1000)
+                        page.evaluate("window.scrollTo(0, 0)")
+                        page.wait_for_timeout(1000)
+
+                        comp_ret, ag_ret, hauteur_clip = extraire_offre(page)
+
+                    page.screenshot(path=chemin_capture, clip={"x": 0, "y": 0, "width": 1280, "height": hauteur_clip}, animations="disabled")
+                    break
+
+                except Exception as e:
+                    if tentative < 3:
+                        time.sleep(10)
+                        continue
+                    try:
+                        page.screenshot(path=chemin_capture, clip={"x": 0, "y": 0, "width": 1280, "height": 1350})
+                    except Exception:
+                        pass
+                    prix_min = f"Erreur: {str(e)[:45]}"
+                    break
+                finally:
+                    context.close()
+                    browser.close()
+
+            requests.post(WEBHOOK_URL, json={
+                "token": TOKEN,
+                "row": [date_jour, dep, arr, info_dates, prix_min, d_a_ret, d_r_ret, comp_ret, ag_ret]
+            }, timeout=30)
+            time.sleep(10)
