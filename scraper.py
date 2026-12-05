@@ -16,7 +16,7 @@ MOIS = {
     "janvier": 1, "janv": 1, "février": 2, "fevrier": 2, "févr": 2, "fevr": 2,
     "mars": 3, "avril": 4, "avr": 4, "mai": 5, "juin": 6, "juillet": 7, "juil": 7,
     "août": 8, "aout": 8, "septembre": 9, "sept": 9, "octobre": 10, "oct": 10,
-    "novembre": 11, "novembre": 11, "décembre": 12, "decembre": 12, "déc": 12, "dec": 12
+    "novembre": 11, "nov": 11, "décembre": 12, "decembre": 12, "déc": 12, "dec": 12
 }
 AGENCES = [
     "Opodo", "Expedia", "eDreams", "Go Voyages", "GoVoyages", "Lastminute",
@@ -181,14 +181,6 @@ def remplir_aero(page, dest, code, ville):
             return
 
 
-def champ_date(page, ret):
-    for inp in page.locator("input:not([type='checkbox']):not([type='radio']):visible").all():
-        box = inp.bounding_box()
-        if box and 260 <= box["y"] <= 430 and ((not ret and box["x"] < 550) or (ret and box["x"] >= 550)):
-            return inp
-    return page.locator("input:not([type='checkbox']):visible").nth(3 if ret else 2)
-
-
 def activer_flex(page):
     for fid in ["#flexible_flight_1", "#flexible_flight_2"]:
         sw = page.locator(fid)
@@ -197,55 +189,33 @@ def activer_flex(page):
             page.wait_for_timeout(400)
 
 
-def sel_dates(page, ret, dt1, dt2):
-    cible = champ_date(page, ret)
-    if not ret:
-        print("DATE_FIELD:", cible.evaluate("""el => JSON.stringify({
-            tag: el.tagName, id: el.id, name: el.name, cls: el.className,
-            val: el.value, p_html: el.parentElement ? el.parentElement.outerHTML.slice(0, 500) : ''
-        })"""))
-
-    cible.click(force=True)
-    page.wait_for_timeout(500)
-    bx = cible.bounding_box()
-    if bx:
-        page.mouse.click(bx["x"] + bx["width"] - 15, bx["y"] + bx["height"] / 2)
-        page.wait_for_timeout(500)
-
-    if not ret:
-        print("OPEN_CAL:", page.evaluate("""() => JSON.stringify(
-            Array.from(document.querySelectorAll('div, table, ul, section'))
-                .filter(el => {
-                    const r = el.getBoundingClientRect();
-                    const t = el.innerText || '';
-                    return r.width > 180 && r.height > 140 && (t.includes('2026') || t.includes('janv') || t.includes('déc'));
-                })
-                .map(el => ({tag: el.tagName, id: el.id, cls: String(el.className).slice(0, 70), top: Math.round(el.getBoundingClientRect().top), txt: el.innerText.slice(0, 90)}))
-                .slice(0, 5)
-        )"""))
-
-    for dtc in [dt1, dt2]:
-        mois_nom = [k for k, v in MOIS.items() if v == dtc.month and len(k) >= 4][0]
-        for _ in range(24):
-            cal = page.locator(".flatpickr-calendar.open, .react-datepicker, [role='dialog']:visible, [class*='calendar']:visible, [class*='datepicker']:visible").first
-            ht = (cal.inner_text() if cal.count() > 0 else "").lower()
-            if mois_nom in ht and str(dtc.year) in ht:
-                break
-            bn = page.locator(".flatpickr-next-month:visible, .react-datepicker__navigation--next:visible, [class*='next']:visible, button[aria-label*='suivant' i]:visible, button[aria-label*='next' i]:visible").last
-            if bn.count() > 0:
-                bn.click(force=True)
-                page.wait_for_timeout(250)
-            else:
-                break
-        cal = page.locator(".flatpickr-calendar.open, .react-datepicker, [role='dialog']:visible, [class*='calendar']:visible, [class*='datepicker']:visible").first
-        scope = cal if cal.count() > 0 else page
-        js = str(dtc.day)
-        for el in scope.locator(f".flatpickr-day:text-is('{js}'):visible, .react-datepicker__day:text-is('{js}'):visible, button:text-is('{js}'):visible, td:text-is('{js}'):visible, div:text-is('{js}'):visible").all():
-            cl = (el.get_attribute("class") or "").lower()
-            if "outside" not in cl and "disabled" not in cl and "prevmonth" not in cl and "nextmonth" not in cl:
-                el.click(force=True)
-                page.wait_for_timeout(400)
-                break
+def fixer_dates_jqui(page, dt_a, dt_af, dt_r, dt_rf):
+    paires = [
+        ("#date_flight_1", dt_a.strftime("%d/%m/%Y")),
+        ("#max_date_flight_1", dt_af.strftime("%d/%m/%Y")),
+        ("#date_flight_2", dt_r.strftime("%d/%m/%Y")),
+        ("#max_date_flight_2", dt_rf.strftime("%d/%m/%Y")),
+    ]
+    page.evaluate("""(paires) => {
+        for (const [sel, val] of paires) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
+            if (window.jQuery && window.jQuery(el).datepicker) {
+                const inst = window.jQuery(el).data('datepicker');
+                if (inst && inst.settings) {
+                    inst.settings.minDate = null;
+                    inst.settings.maxDate = null;
+                }
+                window.jQuery(el).datepicker('setDate', val);
+            }
+            el.value = val;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            if (window.jQuery) {
+                window.jQuery(el).trigger('change');
+            }
+        }
+    }""", paires)
+    page.wait_for_timeout(600)
 
 with sync_playwright() as p:
     cc = {"code", "aeroport", "ville", "depart", "destination"}
@@ -292,9 +262,8 @@ with sync_playwright() as p:
                         if tent < 1:
                             continue
                     activer_flex(page)
-                    sel_dates(page, False, dt_a, dt_af)
-                    sel_dates(page, True, dt_r, dt_rf)
-                    if dt_a.strftime("%d/%m/%Y") not in (champ_date(page, False).input_value() or ""):
+                    fixer_dates_jqui(page, dt_a, dt_af, dt_r, dt_rf)
+                    if page.locator("#date_flight_1").input_value() != dt_a.strftime("%d/%m/%Y"):
                         if tent < 1:
                             continue
                         page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 900})
@@ -348,4 +317,3 @@ with sync_playwright() as p:
                     br.close()
             requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]}, timeout=30)
             time.sleep(5)
-            
