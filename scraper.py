@@ -15,8 +15,8 @@ departs = data.get("departs", [])
 destinations = data.get("destinations", [])
 date_jour = datetime.now().strftime("%Y-%m-%d")
 
-dossier_captures = os.path.join("captures", date_jour)
-os.makedirs(dossier_captures, exist_ok=True)
+rep = os.path.join("captures", date_jour)
+os.makedirs(rep, exist_ok=True)
 
 MOIS_FR = {
     "janvier": 1, "février": 2, "fevrier": 2, "mars": 3,
@@ -70,7 +70,8 @@ def analyser_grille(page, annee_a, annee_r):
     header_idx = -1
 
     for r in range(nb_rows):
-        txts = [c.inner_text().strip() for c in rows.nth(r).locator("th, td").all()]
+        cells_r = rows.nth(r).locator("th, td").all()
+        txts = [c.inner_text().strip() for c in cells_r]
         dates = [t for t in txts if re.match(r"^\d{2}/\d{2}$", t)]
         if header_idx == -1 and len(dates) >= 2:
             col_headers = txts
@@ -86,7 +87,8 @@ def analyser_grille(page, annee_a, annee_r):
             t = cell.inner_text().strip()
             if re.match(r"^\d{2}/\d{2}$", t):
                 date_ret = t
-                offset = -1 if (c == 1 and col_headers and col_headers[0] == "") else 0
+                if c == 1 and col_headers and col_headers[0] == "":
+                    offset = -1
                 break
 
         for c, cell in enumerate(cells):
@@ -100,14 +102,18 @@ def analyser_grille(page, annee_a, annee_r):
             if prix <= 20:
                 continue
             idx_h = c + offset
-            d_all = col_headers[idx_h].strip() if 0 <= idx_h < len(col_headers) else ""
+            d_all = ""
+            if 0 <= idx_h < len(col_headers):
+                d_all = col_headers[idx_h].strip()
             if best is None or prix < best["prix"]:
+                ok_a = re.match(r"^\d{2}/\d{2}$", d_all)
+                ok_r = re.match(r"^\d{2}/\d{2}$", date_ret)
                 best = {
                     "prix": prix,
                     "row": r,
                     "col": c,
-                    "date_a": f"{d_all}/{annee_a}" if re.match(r"^\d{2}/\d{2}$", d_all) else "",
-                    "date_r": f"{date_ret}/{annee_r}" if re.match(r"^\d{2}/\d{2}$", date_ret) else ""
+                    "date_a": f"{d_all}/{annee_a}" if ok_a else "",
+                    "date_r": f"{date_ret}/{annee_r}" if ok_r else ""
                 }
     return best
 
@@ -145,17 +151,20 @@ def extraire_offre(page):
         imgs = carte_trouvee.locator("img").all()
         infos_img = []
         for im in imgs:
-            alt = (im.get_attribute("alt") or im.get_attribute("title") or "").strip()
-            src = (im.get_attribute("src") or "").split("/")[-1].split("?")[0]
-            infos_img.append((alt, src))
+            alt = im.get_attribute("alt") or im.get_attribute("title") or ""
+            src = (im.get_attribute("src") or "").split("/")[-1]
+            infos_img.append((alt.strip(), src.split("?")[0]))
 
         for ag in AGENCES:
-            if re.search(ag, texte, re.I) or any(re.search(ag, a + src, re.I) for a, src in infos_img):
+            in_txt = re.search(ag, texte, re.I)
+            in_img = any(re.search(ag, a + s, re.I) for a, s in infos_img)
+            if in_txt or in_img:
                 agence = ag
                 break
 
+        rx_ign = r"logo|icon|flèche|arrow|avion|plane|bagage"
         for alt, src in infos_img:
-            if alt and 1 < len(alt) < 40 and not re.search(r"logo|icon|flèche|arrow|avion|plane|bagage", alt, re.I):
+            if alt and 1 < len(alt) < 40 and not re.search(rx_ign, alt, re.I):
                 if not agence or agence.lower() not in alt.lower():
                     if alt not in compagnies:
                         compagnies.append(alt)
@@ -165,19 +174,22 @@ def extraire_offre(page):
                 if nom_c not in compagnies:
                     compagnies.append(nom_c)
 
-    max_h = page.evaluate("() => Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
+    js_h = "() => Math.max(document.body.scrollHeight, 1400)"
+    max_h = page.evaluate(js_h)
     return ", ".join(compagnies), agence, min(clip_h, max_h)
 
 
 def creer_session(p):
     browser = p.chromium.launch(headless=True)
-    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
-    context = browser.new_context(viewport={"width": 1280, "height": 1400}, user_agent=ua)
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
+    vp = {"width": 1280, "height": 1400}
+    context = browser.new_context(viewport=vp, user_agent=ua)
     return browser, context, context.new_page()
 
 
 def fermer_cookies(page):
-    for txt in ["Tout accepter", "Accepter", "Accepter & Fermer", "Continuer sans accepter"]:
+    noms = ["Tout accepter", "Accepter", "Continuer sans accepter"]
+    for txt in noms:
         btn = page.get_by_role("button", name=txt, exact=False)
         if btn.count() > 0 and btn.first.is_visible():
             btn.first.click(force=True)
@@ -185,9 +197,8 @@ def fermer_cookies(page):
             break
 
 
-def remplir_aeroport(page, index_champ, code_iata, nom_ville):
-    """Saisit le code IATA ou la ville et clique sur la suggestion contenant [CODE]."""
-    champ = page.locator("input[type='text']:visible").nth(index_champ)
+def remplir_aeroport(page, idx, code_iata, nom_ville):
+    champ = page.locator("input[type='text']:visible").nth(idx)
     champ.click(force=True)
     page.wait_for_timeout(200)
     champ.fill("")
@@ -196,16 +207,21 @@ def remplir_aeroport(page, index_champ, code_iata, nom_ville):
     champ.type(terme, delay=80)
     page.wait_for_timeout(1500)
 
-    suggestion = page.locator(f"li:visible:has-text('[{code_iata}]'), div[role='option']:visible:has-text('[{code_iata}]'), ul li:visible").first
-    if suggestion.count() > 0 and suggestion.is_visible():
-        suggestion.click(force=True)
+    sel = (
+        f"li:visible:has-text('[{code_iata}]'), "
+        f"div[role='option']:visible:has-text('[{code_iata}]'), "
+        f"ul li:visible"
+    )
+    sug = page.locator(sel).first
+    if sug.count() > 0 and sug.is_visible():
+        sug.click(force=True)
     else:
         page.keyboard.press("ArrowDown")
         page.keyboard.press("Enter")
     page.wait_for_timeout(600)
 
 
-def selectionner_plage_calendrier(page, index_champ, dt_debut, dt_fin):
+def selectionner_plage_calendrier(page, idx, dt_deb, dt_fin):
     cibles = []
     inputs = page.locator("input:visible")
     for i in range(inputs.count()):
@@ -214,84 +230,19 @@ def selectionner_plage_calendrier(page, index_champ, dt_debut, dt_fin):
         if "→" in val or "→" in ph or re.search(r"\d{2}/\d{2}/\d{4}", val):
             cibles.append(inputs.nth(i))
 
-    champ = cibles[index_champ] if index_champ < len(cibles) else inputs.nth(2 + index_champ)
+    champ = cibles[idx] if idx < len(cibles) else inputs.nth(2 + idx)
     champ.click(force=True)
     page.wait_for_timeout(800)
 
-    for dt_cible in [dt_debut, dt_fin]:
+    for dt_c in [dt_deb, dt_fin]:
         for _ in range(24):
             header_txt = ""
-            for sel_h in [".ui-datepicker-title:visible", "[class*='calendar'] [class*='month']:visible", "[class*='datepicker'] [class*='header']:visible"]:
-                loc_h = page.locator(sel_h).first
+            sels_h = [
+                ".ui-datepicker-title:visible",
+                "[class*='calendar'] [class*='month']:visible",
+                "[class*='datepicker'] [class*='header']:visible"
+            ]
+            for sh in sels_h:
+                loc_h = page.locator(sh).first
                 if loc_h.count() > 0 and loc_h.is_visible():
-                    header_txt = loc_h.inner_text().strip().lower()
-                    break
-
-            mois_num = 0
-            for m_nom, m_val in MOIS_FR.items():
-                if m_nom in header_txt:
-                    mois_num = m_val
-                    break
-            m_an = re.search(r"(20\d{2})", header_txt)
-            annee_num = int(m_an.group(1)) if m_an else 0
-
-            if mois_num == dt_cible.month and annee_num == dt_cible.year:
-                break
-
-            btn_next = page.locator(".ui-datepicker-next:visible, button[aria-label*='suivant' i]:visible, button[aria-label*='next' i]:visible, button:has-text('›'):visible, button:has-text('>'):visible").first
-            if btn_next.count() > 0:
-                btn_next.click(force=True)
-                page.wait_for_timeout(300)
-            else:
-                break
-
-        jour_loc = page.locator(
-            f".ui-datepicker-calendar:visible td[data-month='{dt_cible.month - 1}'][data-year='{dt_cible.year}'] a:text-is('{dt_cible.day}'), "
-            f".ui-datepicker-calendar:visible td a:text-is('{dt_cible.day}'), "
-            f"table:visible td button:text-is('{dt_cible.day}'), "
-            f"[role='gridcell']:visible button:text-is('{dt_cible.day}')"
-        ).first
-        if jour_loc.count() > 0:
-            jour_loc.click(force=True)
-            page.wait_for_timeout(400)
-
-
-with sync_playwright() as p:
-    derniere_a, derniere_r = "", ""
-    for row in destinations:
-        da = str(row.get("Date_Aller", ""))[:10].strip()
-        dr = str(row.get("Date_Retour", ""))[:10].strip()
-        if da and dr:
-            derniere_a, derniere_r = da, dr
-            break
-
-    for dep_row in departs:
-        dep = str(dep_row.get("Code", "")).strip()
-        if not dep:
-            continue
-        cur_a, cur_r = derniere_a, derniere_r
-
-        for dest_row in destinations:
-            arr = str(dest_row.get("Code", "")).strip()
-            if not arr:
-                continue
-            if str(dest_row.get("Date_Aller", ""))[:10].strip():
-                cur_a = str(dest_row.get("Date_Aller", ""))[:10].strip()
-            if str(dest_row.get("Date_Retour", ""))[:10].strip():
-                cur_r = str(dest_row.get("Date_Retour", ""))[:10].strip()
-
-            dt_a_deb = parser_date(cur_a)
-            dt_r_deb = parser_date(cur_r)
-            if not dt_a_deb or not dt_r_deb:
-                continue
-
-            m_dep = re.search(r"\[([A-Z]{3})\]", dep)
-            code_dep = m_dep.group(1) if m_dep else re.sub(r"[^A-Za-z0-9]", "", dep)[:6]
-            m_arr = re.search(r"\[([A-Z]{3})\]", arr)
-            code_arr = m_arr.group(1) if m_arr else re.sub(r"[^A-Za-z0-9]", "", arr)[:6]
-
-            ville_dep = dep.split(",")[0].strip()
-            ville_arr = arr.split(",")[0].strip()
-
-            nom_png = f"{date_jour}_{code_dep}_{code_arr}_aller-{dt_a_deb.strftime('%Y-%m-%d')}.png"
-            chemin
+                    header_txt = loc_h
