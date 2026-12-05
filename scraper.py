@@ -153,11 +153,11 @@ def fermer_popups(page):
 
 
 def champ_aero(page, dest):
-    for inp in page.locator("input:visible").all():
+    for inp in page.locator("input:not([type='checkbox']):not([type='radio']):visible").all():
         box = inp.bounding_box()
-        if box and 150 <= box["y"] <= 340 and ((not dest and box["x"] < 550) or (dest and box["x"] >= 550)):
+        if box and 150 <= box["y"] <= 260 and ((not dest and box["x"] < 550) or (dest and box["x"] >= 550)):
             return inp
-    return page.locator("input:visible").nth(1 if dest else 0)
+    return page.locator("input:not([type='checkbox']):visible").nth(1 if dest else 0)
 
 
 def remplir_aero(page, dest, code, ville):
@@ -182,58 +182,25 @@ def remplir_aero(page, dest, code, ville):
 
 
 def champ_date(page, ret):
-    for inp in page.locator("input:visible").all():
+    for inp in page.locator("input:not([type='checkbox']):not([type='radio']):visible").all():
         box = inp.bounding_box()
-        if box and 220 <= box["y"] <= 430 and ((not ret and box["x"] < 550) or (ret and box["x"] >= 550)):
+        if box and 260 <= box["y"] <= 430 and ((not ret and box["x"] < 550) or (ret and box["x"] >= 550)):
             return inp
-    return page.locator("input:visible").nth(3 if ret else 2)
+    return page.locator("input:not([type='checkbox']):visible").nth(3 if ret else 2)
 
 
 def activer_flex(page):
-    for _ in range(3):
-        toggles = page.locator("label:has-text('Dates flexibles'), span:has-text('Dates flexibles')").all()
-        for idx, t in enumerate(toggles[:2]):
-            cd = champ_date(page, idx == 1)
-            if "→" in (cd.input_value() or ""):
-                continue
-            bx = t.bounding_box()
-            if bx:
-                page.mouse.click(bx["x"] - 20, bx["y"] + bx["height"] / 2)
-                page.wait_for_timeout(450)
-            if "→" not in (cd.input_value() or "") and t.is_visible():
-                t.click(force=True)
-                page.wait_for_timeout(450)
-        if "→" in (champ_date(page, False).input_value() or "") and "→" in (champ_date(page, True).input_value() or ""):
-            break
+    for fid in ["#flexible_flight_1", "#flexible_flight_2"]:
+        sw = page.locator(fid)
+        if sw.count() > 0 and not sw.is_checked():
+            sw.click(force=True)
+            page.wait_for_timeout(400)
 
 
 def sel_dates(page, ret, dt1, dt2):
     cible = champ_date(page, ret)
-    parent = cible.locator("..")
-    parent.click(force=True)
-    page.wait_for_timeout(400)
-    ico = parent.locator("svg, button, span").last
-    if ico.count() > 0:
-        ico.click(force=True)
-        page.wait_for_timeout(500)
-
-    if not ret:
-        print("INPUT_DOM:", cible.evaluate("""el => {
-            const p = el.parentElement;
-            return JSON.stringify({
-                ro: el.readOnly, cls: el.className,
-                html: p ? p.outerHTML.slice(0, 450) : el.outerHTML.slice(0, 450)
-            });
-        }"""))
-        print("CAL_AFTER:", page.evaluate("""() => {
-            return JSON.stringify(Array.from(document.querySelectorAll('div, table'))
-                .filter(el => {
-                    const r = el.getBoundingClientRect();
-                    return r.width > 200 && r.height > 150 && r.top > 250 && (el.innerText || '').includes('2026');
-                })
-                .map(el => ({cls: String(el.className).slice(0,60), top: Math.round(el.getBoundingClientRect().top), txt: (el.innerText||'').slice(0,80)}))
-                .slice(0, 4));
-        }"""))
+    cible.click(force=True)
+    page.wait_for_timeout(600)
 
     for dtc in [dt1, dt2]:
         mois_nom = [k for k, v in MOIS.items() if v == dtc.month and len(k) >= 4][0]
