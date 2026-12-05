@@ -6,6 +6,7 @@ WEBHOOK_URL = os.environ["SHEET_WEBHOOK_URL"]
 TOKEN = os.environ["SHEET_TOKEN"]
 
 data = requests.get(f"{WEBHOOK_URL}?token={TOKEN}", timeout=30).json()
+print("JSON:", len(data.get("departs", [])), len(data.get("destinations", [])))
 departs = data.get("departs", [])
 destinations = data.get("destinations", [])
 date_jour = datetime.now().strftime("%Y-%m-%d")
@@ -182,3 +183,127 @@ def remplir_aero(page, est_dest, code, ville):
         if b.bounding_box() and b.bounding_box()["y"] > 180:
             b.click(force=True)
             page.wait_for_timeout(500)
+            return
+
+
+def activer_flex(page):
+    for _ in range(3):
+        inps = page.locator("input:visible")
+        if sum(1 for i in range(inps.count()) if "→" in (inps.nth(i).input_value() or "")) >= 2:
+            return
+        for t in page.locator("text='Dates flexibles'").all():
+            try:
+                if t.is_visible():
+                    t.click(force=True)
+                    page.wait_for_timeout(400)
+            except Exception:
+                bx = t.bounding_box()
+                if bx:
+                    page.mouse.click(bx["x"] - 18, bx["y"] + bx["height"] / 2)
+                    page.wait_for_timeout(400)
+
+
+def sel_dates(page, est_retour, dt1, dt2):
+    cible = next((inp for inp in page.locator("input:visible").all()
+                  if inp.bounding_box() and 240 <= inp.bounding_box()["y"] <= 430
+                  and ((not est_retour and inp.bounding_box()["x"] < 550) or (est_retour and inp.bounding_box()["x"] >= 550))),
+                 page.locator("input:visible").nth(3 if est_retour else 2))
+    cible.click(force=True)
+    page.wait_for_timeout(600)
+    for dtc in [dt1, dt2]:
+        for _ in range(24):
+            cal = page.locator("[class*='calendar']:visible, [class*='picker']:visible, [role='dialog']:visible").first
+            ht = (cal.inner_text() if cal.count() > 0 else "").lower()
+            mn = next((v for k, v in MOIS.items() if k in ht), 0)
+            ma = re.search(r"(20\d{2})", ht)
+            if mn == dtc.month and (int(ma.group(1)) if ma else 0) == dtc.year:
+                break
+            bn = page.locator("button:has-text('›'):visible, button:has-text('>'):visible, button[aria-label*='suivant' i]:visible, .ui-datepicker-next:visible").first
+            if bn.count() > 0:
+                bn.click(force=True)
+                page.wait_for_timeout(250)
+            else:
+                break
+        for el in page.locator(f"button:text-is('{dtc.day}'):visible, td:text-is('{dtc.day}'):visible, a:text-is('{dtc.day}'):visible, div:text-is('{dtc.day}'):visible").all():
+            bx = el.bounding_box()
+            if bx and bx["y"] > 300 and 18 <= bx["width"] <= 60 and 18 <= bx["height"] <= 60:
+                el.click(force=True)
+                page.wait_for_timeout(400)
+                break
+
+
+with sync_playwright() as p:
+    c_code = {"code", "aeroport", "ville", "depart", "destination"}
+    c_da = {"datealler", "aller", "datedepart", "debut"}
+    c_dr = {"dateretour", "retour", "fin"}
+    def_a, def_r = next(((get_val(r, c_da), get_val(r, c_dr)) for r in destinations if get_val(r, c_da) and get_val(r, c_dr)), ("", ""))
+
+    for d_row in departs:
+        dep = get_val(d_row, c_code)
+        if not dep:
+            continue
+        cur_a, cur_r = def_a, def_r
+        for a_row in destinations:
+            arr = get_val(a_row, c_code)
+            if not arr:
+                continue
+            cur_a, cur_r = get_val(a_row, c_da) or cur_a, get_val(a_row, c_dr) or cur_r
+            dt_a, dt_r = parse_dt(cur_a), parse_dt(cur_r)
+            if not dt_a or not dt_r:
+                continue
+            cd = (re.search(r"\[([A-Z]{3})\]", dep) or [None, dep[:3].upper()])[1]
+            ca = (re.search(r"\[([A-Z]{3})\]", arr) or [None, arr[:3].upper()])[1]
+            png = os.path.join(rep, f"{date_jour}_{cd}_{ca}_aller-{dt_a.strftime('%Y-%m-%d')}.png")
+            dt_af, dt_rf = dt_a + timedelta(days=3), dt_r + timedelta(days=3)
+            info_d = f"{dt_a.strftime('%d/%m/%Y')} au {dt_af.strftime('%d/%m/%Y')} / {dt_r.strftime('%d/%m/%Y')} au {dt_rf.strftime('%d/%m/%Y')}"
+            px_min, da_ret, dr_ret, comp_ret, ag_ret = "Non trouvé", "", "", "", ""
+
+            for tent in range(4):
+                br = p.chromium.launch(headless=True)
+                ctx = br.new_context(viewport={"width": 1280, "height": 1400}, user_agent="Mozilla/5.0 Chrome/131.0.0.0")
+                page = ctx.new_page()
+                try:
+                    page.goto("https://www.flexivol.fr/", wait_until="domcontentloaded", timeout=60000)
+                    page.wait_for_timeout(2500)
+                    fermer_popups(page)
+                    ar = page.locator("text='Aller-retour'").first
+                    if ar.count() > 0 and ar.is_visible():
+                        ar.click(force=True)
+                    remplir_aero(page, False, cd, dep.split(",")[0].strip())
+                    fermer_popups(page)
+                    remplir_aero(page, True, ca, arr.split(",")[0].strip())
+                    fermer_popups(page)
+                    if f"[{cd}]" not in (get_champ_aero(page, False).input_value() or "") or f"[{ca}]" not in (get_champ_aero(page, True).input_value() or ""):
+                        if tent < 3:
+                            time.sleep(4)
+                            continue
+                    activer_flex(page)
+                    sel_dates(page, False, dt_a, dt_af)
+                    sel_dates(page, True, dt_r, dt_rf)
+                    hs = page.locator(".ui-slider-handle:visible")
+                    if hs.count() >= 2:
+                        hs.nth(0).click(force=True)
+                        for _ in range(15):
+                            page.keyboard.press("ArrowLeft")
+                        hs.nth(1).click(force=True)
+                        for _ in range(30):
+                            page.keyboard.press("ArrowRight")
+                    nb_p = len(ctx.pages)
+                    page.locator("button:has-text('Comparer les prix'):visible, button:has-text('Comparer'):visible").first.click(force=True)
+                    page.wait_for_timeout(4000)
+                    if len(ctx.pages) > nb_p:
+                        page = ctx.pages[-1]
+                        page.wait_for_load_state("domcontentloaded", timeout=30000)
+                    if "Insufficient Storage" in page.content():
+                        if tent < 3:
+                            time.sleep(15 * (tent + 1))
+                            continue
+                        px_min = "Erreur serveur Flexivol (507 Storage)"
+                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1400})
+                        break
+                    page.wait_for_selector("table td", timeout=60000)
+                    page.wait_for_timeout(15000)
+                    best = lire_grille(page, str(dt_a.year), str(dt_r.year))
+                    h_clip = 1350
+                    if best:
+                        px_min, da_ret, dr_ret = f"{best['prix']} €",
