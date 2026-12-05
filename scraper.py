@@ -108,14 +108,14 @@ def lire_offre(page):
     b = page.locator("text='Détails des résultats'").first
     if b.count() > 0 and b.bounding_box():
         zy = int(b.bounding_box()["y"] + b.bounding_box()["height"])
-    clip_h, ag_ok, comps = zy + 450, "", []
+    clip_h, ag_ok, comps = zy + 620, "", []
     for el in page.locator("div,section,article").all():
         try:
             box = el.bounding_box()
             if box and box["y"] >= zy and 100 <= box["height"] <= 650 and box["width"] >= 500:
                 txt = el.inner_text()
                 if "€" in txt and re.search(r"\d{2}:\d{2}", txt):
-                    clip_h = int(box["y"] + box["height"] + 25)
+                    clip_h = int(box["y"] + box["height"] + 160)
                     imgs = [(i.get_attribute("alt") or i.get_attribute("title") or "",
                              (i.get_attribute("src") or "").split("/")[-1].split("?")[0])
                             for i in el.locator("img").all()]
@@ -136,7 +136,7 @@ def lire_offre(page):
                     break
         except Exception:
             pass
-    mh = page.evaluate("() => Math.max(document.body.scrollHeight, 1400)")
+    mh = page.evaluate("() => Math.max(document.body.scrollHeight, 1550)")
     return ", ".join(comps), ag_ok, min(clip_h, mh)
 
 
@@ -214,6 +214,15 @@ def fixer_dates_jqui(page, dt_a, dt_af, dt_r, dt_rf):
                 window.jQuery(el).trigger('change');
             }
         }
+        if (window.jQuery) {
+            const sl = window.jQuery('.ui-slider');
+            if (sl.length && sl.slider) {
+                const mn = sl.slider('option', 'min') || 1;
+                const mx = sl.slider('option', 'max') || 30;
+                sl.slider('values', [mn, mx]);
+                sl.trigger('slidechange', { values: [mn, mx] });
+            }
+        }
     }""", paires)
     page.wait_for_timeout(600)
 
@@ -245,7 +254,7 @@ with sync_playwright() as p:
 
             for tent in range(2):
                 br = p.chromium.launch(headless=True)
-                ctx = br.new_context(viewport={"width": 1280, "height": 1400}, user_agent="Mozilla/5.0 Chrome/131.0.0.0")
+                ctx = br.new_context(viewport={"width": 1280, "height": 1600}, user_agent="Mozilla/5.0 Chrome/131.0.0.0")
                 page = ctx.new_page()
                 try:
                     page.goto("https://www.flexivol.fr/", wait_until="domcontentloaded", timeout=45000)
@@ -269,14 +278,6 @@ with sync_playwright() as p:
                         page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 900})
                         px_min = "Erreur calendrier"
                         break
-                    hs = page.locator(".ui-slider-handle:visible")
-                    if hs.count() >= 2:
-                        hs.nth(0).click(force=True)
-                        for _ in range(15):
-                            page.keyboard.press("ArrowLeft")
-                        hs.nth(1).click(force=True)
-                        for _ in range(30):
-                            page.keyboard.press("ArrowRight")
                     nb_p = len(ctx.pages)
                     page.locator("button:has-text('Comparer les prix'):visible, button:has-text('Comparer'):visible").first.click(force=True)
                     page.wait_for_timeout(4000)
@@ -286,7 +287,7 @@ with sync_playwright() as p:
                     page.wait_for_selector("table td", timeout=30000)
                     page.wait_for_timeout(12000)
                     best = lire_grille(page, str(dt_a.year), str(dt_r.year))
-                    h_clip = 1350
+                    h_clip = 1520
                     if best:
                         px_min, da_ret, dr_ret = f"{best['prix']} €", best["da"], best["dr"]
                         cel = page.locator("table tr").nth(best["row"]).locator("th,td").nth(best["col"])
@@ -307,7 +308,7 @@ with sync_playwright() as p:
                     if tent < 1:
                         continue
                     try:
-                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1350})
+                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1520})
                     except Exception:
                         pass
                     px_min = f"Erreur: {str(e)[:45]}"
@@ -317,3 +318,4 @@ with sync_playwright() as p:
                     br.close()
             requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]}, timeout=30)
             time.sleep(5)
+            
