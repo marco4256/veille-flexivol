@@ -12,8 +12,6 @@ resp = requests.get(f"{WEBHOOK_URL}?token={TOKEN}", timeout=30)
 resp.raise_for_status()
 data = resp.json()
 
-print("DEBUG JSON RECU:", str(data)[:500])
-
 departs = data.get("departs", [])
 destinations = data.get("destinations", [])
 date_jour = datetime.now().strftime("%Y-%m-%d")
@@ -200,38 +198,74 @@ def creer_session(p):
     return browser, context, context.new_page()
 
 
-def fermer_cookies(page):
+def fermer_popups(page):
     noms = ["Tout accepter", "Accepter", "Continuer sans accepter"]
     for txt in noms:
         btn = page.get_by_role("button", name=txt, exact=False)
         if btn.count() > 0 and btn.first.is_visible():
             btn.first.click(force=True)
-            page.wait_for_timeout(600)
+            page.wait_for_timeout(500)
             break
+    if page.locator("text='Connexion'").is_visible():
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
 
 
-def remplir_aeroport(page, idx, code_iata, nom_ville):
-    champ = page.locator("input[type='text']:visible").nth(idx)
+def remplir_aeroport(page, est_destination, code_iata, nom_ville):
+    if est_destination:
+        champ = page.locator("input[placeholder*='Ville ou aéroport']:visible").first
+        if champ.count() == 0:
+            champ = page.locator("input[type='text']:visible").nth(1)
+    else:
+        champ = page.locator("input[type='text']:visible").nth(0)
+
     champ.click(force=True)
     page.wait_for_timeout(200)
     champ.fill("")
     page.wait_for_timeout(200)
     terme = code_iata if len(code_iata) == 3 else nom_ville
-    champ.type(terme, delay=80)
+    champ.type(terme, delay=90)
     page.wait_for_timeout(1500)
 
-    sel = (
-        f"li:visible:has-text('[{code_iata}]'), "
-        f"div[role='option']:visible:has-text('[{code_iata}]'), "
-        f"ul li:visible"
-    )
-    sug = page.locator(sel).first
-    if sug.count() > 0 and sug.is_visible():
-        sug.click(force=True)
-    else:
+    cands = page.locator(f"text='[{code_iata}]'").all()
+    clique = False
+    for c in cands:
+        try:
+            box = c.bounding_box()
+            if box and box["y"] > 140:
+                c.click(force=True)
+                clique = True
+                break
+        except Exception:
+            continue
+
+    if not clique:
         page.keyboard.press("ArrowDown")
+        page.wait_for_timeout(200)
         page.keyboard.press("Enter")
     page.wait_for_timeout(600)
+
+
+def activer_dates_flexibles(page):
+    for _ in range(2):
+        inputs = page.locator("input:visible")
+        nb_fleches = 0
+        for i in range(inputs.count()):
+            v = inputs.nth(i).input_value() or ""
+            if "→" in v:
+                nb_fleches += 1
+        if nb_fleches >= 2:
+            return
+
+        toggles = page.locator("text='Dates flexibles'").all()
+        for t in toggles:
+            try:
+                box = t.bounding_box()
+                if box:
+                    page.mouse.click(box["x"] - 22, box["y"] + box["height"] / 2)
+                    page.wait_for_timeout(500)
+            except Exception:
+                continue
 
 
 def selectionner_plage_calendrier(page, idx, dt_deb, dt_fin):
@@ -313,9 +347,6 @@ with sync_playwright() as p:
             derniere_a, derniere_r = da, dr
             break
 
-    print(f"Nb departs: {len(departs)}, Nb destinations: {len(destinations)}")
-    print(f"Dates par defaut: aller={derniere_a}, retour={derniere_r}")
-
     for dep_row in departs:
         dep = get_val(dep_row, cles_code)
         if not dep:
@@ -334,10 +365,8 @@ with sync_playwright() as p:
             dt_a_deb = parser_date(cur_a)
             dt_r_deb = parser_date(cur_r)
             if not dt_a_deb or not dt_r_deb:
-                print(f"IGNORE {dep} -> {arr}: dates invalides ({cur_a}, {cur_r})")
                 continue
 
-            print(f"TRAITEMENT: {dep} -> {arr} ({cur_a} / {cur_r})")
             m_dep = re.search(r"\[([A-Z]{3})\]", dep)
             c_dep = m_dep.group(1) if m_dep else re.sub(r"\W", "", dep)[:6]
             m_arr = re.search(r"\[([A-Z]{3})\]", arr)
@@ -364,112 +393,14 @@ with sync_playwright() as p:
                     url = "https://www.flexivol.fr/"
                     page.goto(url, wait_until="domcontentloaded", timeout=60000)
                     page.wait_for_timeout(2500)
-                    fermer_cookies(page)
+                    fermer_popups(page)
 
                     onglet_ar = page.locator("text='Aller-retour'").first
                     if onglet_ar.count() > 0 and onglet_ar.is_visible():
                         onglet_ar.click(force=True)
                         page.wait_for_timeout(400)
 
-                    remplir_aeroport(page, 0, c_dep, ville_dep)
-                    remplir_aeroport(page, 1, c_arr, ville_arr)
-
-                    champ_arr = page.locator("input[type='text']:visible").nth(1)
-                    if c_arr not in (champ_arr.input_value() or ""):
-                        if tentative < 3:
-                            time.sleep(4)
-                            continue
-
-                    selectionner_plage_calendrier(page, 0, dt_a_deb, dt_a_fin)
-                    page.wait_for_timeout(400)
-                    selectionner_plage_calendrier(page, 1, dt_r_deb, dt_r_fin)
-                    page.wait_for_timeout(400)
-
-                    handles = page.locator(".ui-slider-handle:visible")
-                    if handles.count() >= 2:
-                        handles.nth(0).click(force=True)
-                        for _ in range(15):
-                            page.keyboard.press("ArrowLeft")
-                        handles.nth(1).click(force=True)
-                        for _ in range(30):
-                            page.keyboard.press("ArrowRight")
-                        page.wait_for_timeout(300)
-
-                    sel_btn = (
-                        "button:has-text('Comparer les prix'):visible, "
-                        "button:has-text('Comparer'):visible"
-                    )
-                    btn = page.locator(sel_btn).first
-                    nb_pages = len(context.pages)
-                    btn.click(force=True)
-                    page.wait_for_timeout(4000)
-
-                    if len(context.pages) > nb_pages:
-                        page = context.pages[-1]
-                        page.wait_for_load_state("domcontentloaded", timeout=30000)
-
-                    if "Insufficient Storage" in page.content():
-                        if tentative < 3:
-                            time.sleep(15 * (tentative + 1))
-                            continue
-                        prix_min = "Erreur serveur Flexivol (507 Storage)"
-                        clip = {"x": 0, "y": 0, "width": 1280, "height": 1400}
-                        page.screenshot(path=png, clip=clip)
-                        break
-
-                    page.wait_for_selector("table td", timeout=60000)
-                    page.wait_for_timeout(15000)
-
-                    y_a = str(dt_a_deb.year)
-                    y_r = str(dt_r_deb.year)
-                    best = analyser_grille(page, y_a, y_r)
-                    hauteur_clip = 1350
-
-                    if best:
-                        prix_min = f"{best['prix']} €"
-                        d_a_ret = best["date_a"]
-                        d_r_ret = best["date_r"]
-
-                        tr = page.locator("table tr").nth(best["row"])
-                        cellule = tr.locator("th, td").nth(best["col"])
-                        cellule.scroll_into_view_if_needed()
-                        cellule.click(force=True)
-                        page.wait_for_timeout(5000)
-
-                        bandeau = page.locator("text='Détails des résultats'").first
-                        if bandeau.count() > 0:
-                            bandeau.scroll_into_view_if_needed()
-                            page.wait_for_timeout(1000)
-
-                        page.evaluate("window.scrollTo(0, 1000)")
-                        page.wait_for_timeout(1000)
-                        page.evaluate("window.scrollTo(0, 0)")
-                        page.wait_for_timeout(1000)
-
-                        comp_ret, ag_ret, hauteur_clip = extraire_offre(page)
-
-                    clip = {"x": 0, "y": 0, "width": 1280, "height": hauteur_clip}
-                    page.screenshot(path=png, clip=clip, animations="disabled")
-                    break
-
-                except Exception as e:
-                    if tentative < 3:
-                        time.sleep(10)
-                        continue
-                    try:
-                        clip = {"x": 0, "y": 0, "width": 1280, "height": 1350}
-                        page.screenshot(path=png, clip=clip)
-                    except Exception:
-                        pass
-                    prix_min = f"Erreur: {str(e)[:45]}"
-                    break
-                finally:
-                    context.close()
-                    browser.close()
-
-            row_data = [
-                date_jour, dep, arr, info_dates, prix_min,
-                d_a_ret, d_r_ret, comp_ret, ag_ret
-            ]
-            requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": row_data}, timeout=30)
-            time.sleep(10)
+                    remplir_aeroport(page, False, c_dep, ville_dep)
+                    fermer_popups(page)
+                    remplir_aeroport(page, True, c_arr, ville_arr)
+                    fermer_popups(page)
