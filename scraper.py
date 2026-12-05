@@ -185,76 +185,75 @@ def fermer_cookies(page):
             break
 
 
-def activer_dates_flexibles(page):
-    labels = page.locator("label:has-text('Dates flexibles'):visible")
-    for i in range(labels.count()):
-        lbl = labels.nth(i)
-        for_id = lbl.get_attribute("for")
-        if for_id:
-            cb = page.locator(f"#{for_id}")
-            if cb.count() > 0 and not cb.is_checked():
-                lbl.click(force=True)
-                page.wait_for_timeout(400)
-        else:
-            cb = lbl.locator("input[type='checkbox']")
-            if cb.count() > 0 and not cb.is_checked():
-                lbl.click(force=True)
-                page.wait_for_timeout(400)
+def remplir_aeroport(page, index_champ, code_iata, nom_ville):
+    """Saisit le code IATA ou la ville et clique sur la suggestion contenant [CODE]."""
+    champ = page.locator("input[type='text']:visible").nth(index_champ)
+    champ.click(force=True)
+    page.wait_for_timeout(200)
+    champ.fill("")
+    page.wait_for_timeout(200)
+    terme = code_iata if len(code_iata) == 3 else nom_ville
+    champ.type(terme, delay=80)
+    page.wait_for_timeout(1500)
 
-
-def ajuster_duree_sejour(page, jours_min, jours_max):
-    """Écarte les poignées du curseur 'Durée du séjour' (jQuery UI slider) si présent."""
-    handles = page.locator(".ui-slider-handle:visible")
-    if handles.count() >= 2:
-        h_gauche = handles.nth(0)
-        h_droite = handles.nth(1)
-        h_gauche.click(force=True)
-        for _ in range(15):
-            page.keyboard.press("ArrowLeft")
-        h_droite.click(force=True)
-        for _ in range(30):
-            page.keyboard.press("ArrowRight")
-        page.wait_for_timeout(300)
+    suggestion = page.locator(f"li:visible:has-text('[{code_iata}]'), div[role='option']:visible:has-text('[{code_iata}]'), ul li:visible").first
+    if suggestion.count() > 0 and suggestion.is_visible():
+        suggestion.click(force=True)
+    else:
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+    page.wait_for_timeout(600)
 
 
 def selectionner_plage_calendrier(page, index_champ, dt_debut, dt_fin):
-    champs_fleche = page.locator("input:visible").filter(has_text="")
     cibles = []
-    for i in range(champs_fleche.count()):
-        val = champs_fleche.nth(i).input_value() or ""
-        ph = champs_fleche.nth(i).get_attribute("placeholder") or ""
+    inputs = page.locator("input:visible")
+    for i in range(inputs.count()):
+        val = inputs.nth(i).input_value() or ""
+        ph = inputs.nth(i).get_attribute("placeholder") or ""
         if "→" in val or "→" in ph or re.search(r"\d{2}/\d{2}/\d{4}", val):
-            cibles.append(champs_fleche.nth(i))
+            cibles.append(inputs.nth(i))
 
-    if index_champ < len(cibles):
-        champ = cibles[index_champ]
-    else:
-        champ = page.locator("input:visible").nth(2 + index_champ)
-
+    champ = cibles[index_champ] if index_champ < len(cibles) else inputs.nth(2 + index_champ)
     champ.click(force=True)
-    page.wait_for_selector(".ui-datepicker-calendar:visible", timeout=10000)
+    page.wait_for_timeout(800)
 
     for dt_cible in [dt_debut, dt_fin]:
         for _ in range(24):
-            mois_txt = page.locator(".ui-datepicker-month:visible").first.inner_text().strip().lower()
-            annee_txt = page.locator(".ui-datepicker-year:visible").first.inner_text().strip()
-            mois_num = MOIS_FR.get(mois_txt, 0)
-            annee_num = int(re.sub(r"\D", "", annee_txt) or "0")
+            header_txt = ""
+            for sel_h in [".ui-datepicker-title:visible", "[class*='calendar'] [class*='month']:visible", "[class*='datepicker'] [class*='header']:visible"]:
+                loc_h = page.locator(sel_h).first
+                if loc_h.count() > 0 and loc_h.is_visible():
+                    header_txt = loc_h.inner_text().strip().lower()
+                    break
+
+            mois_num = 0
+            for m_nom, m_val in MOIS_FR.items():
+                if m_nom in header_txt:
+                    mois_num = m_val
+                    break
+            m_an = re.search(r"(20\d{2})", header_txt)
+            annee_num = int(m_an.group(1)) if m_an else 0
 
             if mois_num == dt_cible.month and annee_num == dt_cible.year:
                 break
-            if (annee_num, mois_num) < (dt_cible.year, dt_cible.month):
-                page.locator(".ui-datepicker-next:visible").first.click(force=True)
-            else:
-                page.locator(".ui-datepicker-prev:visible").first.click(force=True)
-            page.wait_for_timeout(250)
 
-        sel = f".ui-datepicker-calendar:visible td[data-month='{dt_cible.month - 1}'][data-year='{dt_cible.year}'] a:text-is('{dt_cible.day}')"
-        jour = page.locator(sel)
-        if jour.count() == 0:
-            jour = page.locator(f".ui-datepicker-calendar:visible td a:text-is('{dt_cible.day}')")
-        jour.first.click(force=True)
-        page.wait_for_timeout(400)
+            btn_next = page.locator(".ui-datepicker-next:visible, button[aria-label*='suivant' i]:visible, button[aria-label*='next' i]:visible, button:has-text('›'):visible, button:has-text('>'):visible").first
+            if btn_next.count() > 0:
+                btn_next.click(force=True)
+                page.wait_for_timeout(300)
+            else:
+                break
+
+        jour_loc = page.locator(
+            f".ui-datepicker-calendar:visible td[data-month='{dt_cible.month - 1}'][data-year='{dt_cible.year}'] a:text-is('{dt_cible.day}'), "
+            f".ui-datepicker-calendar:visible td a:text-is('{dt_cible.day}'), "
+            f"table:visible td button:text-is('{dt_cible.day}'), "
+            f"[role='gridcell']:visible button:text-is('{dt_cible.day}')"
+        ).first
+        if jour_loc.count() > 0:
+            jour_loc.click(force=True)
+            page.wait_for_timeout(400)
 
 
 with sync_playwright() as p:
@@ -291,124 +290,8 @@ with sync_playwright() as p:
             m_arr = re.search(r"\[([A-Z]{3})\]", arr)
             code_arr = m_arr.group(1) if m_arr else re.sub(r"[^A-Za-z0-9]", "", arr)[:6]
 
-            saisie_dep = f"{dep.split(',')[0].strip()} {code_dep}" if m_dep else dep
-            saisie_arr = f"{arr.split(',')[0].strip()} {code_arr}" if m_arr else arr
+            ville_dep = dep.split(",")[0].strip()
+            ville_arr = arr.split(",")[0].strip()
 
             nom_png = f"{date_jour}_{code_dep}_{code_arr}_aller-{dt_a_deb.strftime('%Y-%m-%d')}.png"
-            chemin_capture = os.path.join(dossier_captures, nom_png)
-
-            dt_a_fin = dt_a_deb + timedelta(days=3)
-            dt_r_fin = dt_r_deb + timedelta(days=3)
-            info_dates = f"{dt_a_deb.strftime('%d/%m/%Y')} au {dt_a_fin.strftime('%d/%m/%Y')} / {dt_r_deb.strftime('%d/%m/%Y')} au {dt_r_fin.strftime('%d/%m/%Y')}"
-
-            prix_min, d_a_ret, d_r_ret, comp_ret, ag_ret = "Non trouvé", "", "", "", ""
-
-            for tentative in range(4):
-                browser, context, page = creer_session(p)
-                try:
-                    page.goto("https://www.flexivol.fr/", wait_until="domcontentloaded", timeout=60000)
-                    page.wait_for_timeout(2500)
-                    fermer_cookies(page)
-
-                    champ_dep = page.locator("input:visible").nth(0)
-                    champ_dep.click(force=True)
-                    page.keyboard.press("Control+A")
-                    page.keyboard.press("Backspace")
-                    champ_dep.type(saisie_dep, delay=50)
-                    page.wait_for_timeout(1200)
-                    page.keyboard.press("ArrowDown")
-                    page.keyboard.press("Enter")
-                    page.wait_for_timeout(500)
-
-                    champ_arr = page.locator("input:visible").nth(1)
-                    champ_arr.click(force=True)
-                    page.keyboard.press("Control+A")
-                    page.keyboard.press("Backspace")
-                    champ_arr.type(saisie_arr, delay=50)
-                    page.wait_for_timeout(1200)
-                    page.keyboard.press("ArrowDown")
-                    page.keyboard.press("Enter")
-                    page.wait_for_timeout(600)
-
-                    if code_arr not in champ_arr.input_value():
-                        if tentative < 3:
-                            time.sleep(4)
-                            continue
-
-                    activer_dates_flexibles(page)
-                    selectionner_plage_calendrier(page, 0, dt_a_deb, dt_a_fin)
-                    page.wait_for_timeout(400)
-                    selectionner_plage_calendrier(page, 1, dt_r_deb, dt_r_fin)
-                    page.wait_for_timeout(400)
-
-                    jours_min = max(1, (dt_r_deb - dt_a_fin).days)
-                    jours_max = max(jours_min + 1, (dt_r_fin - dt_a_deb).days)
-                    ajuster_duree_sejour(page, jours_min, jours_max)
-
-                    btn = page.locator("button:has-text('Comparer les prix'):visible, button:has-text('Comparer'):visible, button[type='submit']:visible").first
-                    nb_pages = len(context.pages)
-                    btn.click(force=True)
-                    page.wait_for_timeout(4000)
-
-                    if len(context.pages) > nb_pages:
-                        page = context.pages[-1]
-                        page.wait_for_load_state("domcontentloaded", timeout=30000)
-
-                    if "Insufficient Storage" in page.content():
-                        if tentative < 3:
-                            time.sleep(15 * (tentative + 1))
-                            continue
-                        prix_min = "Erreur serveur Flexivol (507 Storage)"
-                        page.screenshot(path=chemin_capture, clip={"x": 0, "y": 0, "width": 1280, "height": 1400})
-                        break
-
-                    page.wait_for_selector("table td", timeout=60000)
-                    page.wait_for_timeout(15000)
-
-                    best = analyser_grille(page, str(dt_a_deb.year), str(dt_r_deb.year))
-                    hauteur_clip = 1350
-
-                    if best:
-                        prix_min = f"{best['prix']} €"
-                        d_a_ret = best["date_a"]
-                        d_r_ret = best["date_r"]
-
-                        cellule = page.locator("table tr").nth(best["row"]).locator("th, td").nth(best["col"])
-                        cellule.scroll_into_view_if_needed()
-                        cellule.click(force=True)
-                        page.wait_for_timeout(5000)
-
-                        bandeau = page.locator("text='Détails des résultats'").first
-                        if bandeau.count() > 0:
-                            bandeau.scroll_into_view_if_needed()
-                            page.wait_for_timeout(1000)
-
-                        page.evaluate("window.scrollTo(0, 1000)")
-                        page.wait_for_timeout(1000)
-                        page.evaluate("window.scrollTo(0, 0)")
-                        page.wait_for_timeout(1000)
-
-                        comp_ret, ag_ret, hauteur_clip = extraire_offre(page)
-
-                    page.screenshot(path=chemin_capture, clip={"x": 0, "y": 0, "width": 1280, "height": hauteur_clip}, animations="disabled")
-                    break
-
-                except Exception as e:
-                    if tentative < 3:
-                        time.sleep(10)
-                        continue
-                    try:
-                        page.screenshot(path=chemin_capture, clip={"x": 0, "y": 0, "width": 1280, "height": 1350})
-                    except Exception:
-                        pass
-                    prix_min = f"Erreur: {str(e)[:45]}"
-                    break
-                finally:
-                    context.close()
-                    browser.close()
-
-            requests.post(WEBHOOK_URL, json={
-                "token": TOKEN,
-                "row": [date_jour, dep, arr, info_dates, prix_min, d_a_ret, d_r_ret, comp_ret, ag_ret]
-            }, timeout=30)
-            time.sleep(10)
+            chemin
