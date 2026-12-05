@@ -13,15 +13,16 @@ rep = os.path.join("captures", date_jour)
 os.makedirs(rep, exist_ok=True)
 
 MOIS = {
-    "janvier": 1, "février": 2, "fevrier": 2, "mars": 3, "avril": 4,
-    "mai": 5, "juin": 6, "juillet": 7, "août": 8, "aout": 8,
-    "septembre": 9, "octobre": 10, "novembre": 11, "décembre": 12, "decembre": 12
+    "janvier": 1, "janv": 1, "février": 2, "fevrier": 2, "févr": 2, "fevr": 2,
+    "mars": 3, "avril": 4, "avr": 4, "mai": 5, "juin": 6, "juillet": 7, "juil": 7,
+    "août": 8, "aout": 8, "septembre": 9, "sept": 9, "octobre": 10, "oct": 10,
+    "novembre": 11, "nov": 11, "décembre": 12, "decembre": 12, "déc": 12, "dec": 12
 }
 AGENCES = [
-    "Opodo", "Expedia", "eDreams", "Go Voyages", "Lastminute", "Bourse des Vols",
-    "Kiwi", "Mytrip", "Gotogate", "Trip.com", "Travelgenio", "Bravofly",
-    "Kayak", "BudgetAir", "Vayama", "Flightnetwork", "Ulysse", "MisterFly",
-    "Promovacances", "Carrefour Voyages", "Booking.com", "Skyscanner"
+    "Opodo", "Expedia", "eDreams", "Go Voyages", "GoVoyages", "Lastminute",
+    "Bourse des Vols", "Kiwi", "Mytrip", "Gotogate", "Trip.com", "Travelgenio",
+    "Bravofly", "Kayak", "BudgetAir", "Vayama", "Flightnetwork", "Ulysse",
+    "MisterFly", "Promovacances", "Carrefour Voyages", "Booking.com", "Skyscanner"
 ]
 IATA = {
     "AF": "Air France", "KL": "KLM", "LH": "Lufthansa", "BA": "British Airways",
@@ -60,35 +61,48 @@ def parse_dt(val):
     return None
 
 
+def norm_date_cell(txt, annee_def):
+    t = txt.strip().lower()
+    m = re.search(r"(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", t)
+    if m:
+        return f"{int(m.group(1)):02d}/{int(m.group(2)):02d}/{m.group(3) or annee_def}"
+    m2 = re.search(r"(\d{1,2})\s+([a-zéû\.]+)", t)
+    if m2 and m2.group(2).rstrip(".") in MOIS:
+        return f"{int(m2.group(1)):02d}/{MOIS[m2.group(2).rstrip('.')]:02d}/{annee_def}"
+    return ""
+
+
 def lire_grille(page, ya, yr):
     rows = page.locator("table tr")
-    cols, h_idx, best, rx_d = [], -1, None, r"^\d{2}/\d{2}$"
+    cols, h_idx, best = [], -1, None
     for r in range(rows.count()):
         txts = [c.inner_text().strip() for c in rows.nth(r).locator("th,td").all()]
-        if h_idx == -1 and sum(1 for t in txts if re.match(rx_d, t)) >= 2:
+        if h_idx == -1 and sum(1 for t in txts if norm_date_cell(t, ya)) >= 2:
             cols, h_idx = txts, r
             break
     for r in range(h_idx + 1, rows.count()):
         cells = rows.nth(r).locator("th,td").all()
         d_ret, off = "", 0
         for c, cell in enumerate(cells):
-            t = cell.inner_text().strip()
-            if re.match(rx_d, t):
-                d_ret, off = t, (-1 if c == 1 and cols and cols[0] == "" else 0)
+            d_cand = norm_date_cell(cell.inner_text(), yr)
+            if d_cand:
+                d_ret = d_cand
+                off = -1 if (c == 1 and cols and not norm_date_cell(cols[0], ya)) else 0
                 break
         for c, cell in enumerate(cells):
             t = cell.inner_text().strip()
             dig = re.sub(r"\D", "", t.split(",")[0]) if "€" in t else ""
             if dig and int(dig) > 20:
                 px = int(dig)
-                da = cols[c + off].strip() if 0 <= c + off < len(cols) else ""
+                da = norm_date_cell(cols[c + off], ya) if 0 <= c + off < len(cols) else ""
                 if not best or px < best["prix"]:
-                    best = {
-                        "prix": px, "row": r, "col": c,
-                        "da": f"{da}/{ya}" if re.match(rx_d, da) else "",
-                        "dr": f"{d_ret}/{yr}" if re.match(rx_d, d_ret) else ""
-                    }
+                    best = {"prix": px, "row": r, "col": c, "da": da, "dr": d_ret}
     return best
+
+
+def est_agence(nom):
+    n = re.sub(r"\s+", "", nom.lower())
+    return any(re.sub(r"\s+", "", ag.lower()) in n for ag in AGENCES)
 
 
 def lire_offre(page):
@@ -107,11 +121,16 @@ def lire_offre(page):
                     imgs = [(i.get_attribute("alt") or i.get_attribute("title") or "",
                              (i.get_attribute("src") or "").split("/")[-1].split("?")[0])
                             for i in el.locator("img").all()]
-                    ag_ok = next((ag for ag in AGENCES if re.search(ag, txt, re.I)
-                                  or any(re.search(ag, a + s, re.I) for a, s in imgs)), "")
                     for alt, src in imgs:
+                        if est_agence(alt) or est_agence(src):
+                            ag_ok = next((ag for ag in AGENCES if re.sub(r"\s+", "", ag.lower()) in re.sub(r"\s+", "", (alt + src).lower())), alt)
+                            break
+                    if not ag_ok:
+                        ag_ok = next((ag for ag in AGENCES if re.search(ag, txt, re.I)), "")
+                    for alt, src in imgs:
+                        alt = alt.strip()
                         if 1 < len(alt) < 40 and not re.search(r"logo|icon|flèche|arrow|avion|plane|bagage", alt, re.I):
-                            if (not ag_ok or ag_ok.lower() not in alt.lower()) and alt not in comps:
+                            if not est_agence(alt) and alt not in comps:
                                 comps.append(alt)
                         m = re.search(r"(?:^|[_-])([A-Z0-9]{2})(?:\.|[_-])", src.upper())
                         if m and m.group(1) in IATA and IATA[m.group(1)] not in comps:
@@ -163,155 +182,3 @@ def remplir_aero(page, est_dest, code, ville):
         if b.bounding_box() and b.bounding_box()["y"] > 180:
             b.click(force=True)
             page.wait_for_timeout(500)
-            return
-
-
-def activer_flex(page):
-    for _ in range(3):
-        inps = page.locator("input:visible")
-        if sum(1 for i in range(inps.count()) if "→" in (inps.nth(i).input_value() or "")) >= 2:
-            return
-        for t in page.locator("text='Dates flexibles'").all():
-            try:
-                if t.is_visible():
-                    t.click(force=True)
-                    page.wait_for_timeout(400)
-            except Exception:
-                bx = t.bounding_box()
-                if bx:
-                    page.mouse.click(bx["x"] - 18, bx["y"] + bx["height"] / 2)
-                    page.wait_for_timeout(400)
-
-
-def sel_dates(page, est_retour, dt1, dt2):
-    cible = next((inp for inp in page.locator("input:visible").all()
-                  if inp.bounding_box() and 240 <= inp.bounding_box()["y"] <= 430
-                  and ((not est_retour and inp.bounding_box()["x"] < 550) or (est_retour and inp.bounding_box()["x"] >= 550))),
-                 page.locator("input:visible").nth(3 if est_retour else 2))
-    cible.click(force=True)
-    page.wait_for_timeout(700)
-    for dtc in [dt1, dt2]:
-        for _ in range(24):
-            ht = next((page.locator(sh).first.inner_text().strip().lower()
-                       for sh in [".ui-datepicker-title:visible", "[class*='calendar'] [class*='month']:visible"]
-                       if page.locator(sh).first.count() > 0 and page.locator(sh).first.is_visible()), "")
-            mn = next((v for k, v in MOIS.items() if k in ht), 0)
-            ma = re.search(r"(20\d{2})", ht)
-            if mn == dtc.month and (int(ma.group(1)) if ma else 0) == dtc.year:
-                break
-            bn = page.locator(".ui-datepicker-next:visible, button[aria-label*='suivant' i]:visible, button:has-text('›'):visible").first
-            if bn.count() > 0:
-                bn.click(force=True)
-                page.wait_for_timeout(250)
-            else:
-                break
-        jl = page.locator(f".ui-datepicker-calendar:visible td[data-month='{dtc.month-1}'][data-year='{dtc.year}'] a:text-is('{dtc.day}'), .ui-datepicker-calendar:visible td a:text-is('{dtc.day}'), table:visible td button:text-is('{dtc.day}')").first
-        if jl.count() > 0:
-            jl.click(force=True)
-            page.wait_for_timeout(400)
-
-
-with sync_playwright() as p:
-    c_code = {"code", "aeroport", "ville", "depart", "destination"}
-    c_da = {"datealler", "aller", "datedepart", "debut"}
-    c_dr = {"dateretour", "retour", "fin"}
-    def_a, def_r = next(((get_val(r, c_da), get_val(r, c_dr)) for r in destinations if get_val(r, c_da) and get_val(r, c_dr)), ("", ""))
-
-    for d_row in departs:
-        dep = get_val(d_row, c_code)
-        if not dep:
-            continue
-        cur_a, cur_r = def_a, def_r
-        for a_row in destinations:
-            arr = get_val(a_row, c_code)
-            if not arr:
-                continue
-            cur_a, cur_r = get_val(a_row, c_da) or cur_a, get_val(a_row, c_dr) or cur_r
-            dt_a, dt_r = parse_dt(cur_a), parse_dt(cur_r)
-            if not dt_a or not dt_r:
-                continue
-            cd = (re.search(r"\[([A-Z]{3})\]", dep) or [None, dep[:3].upper()])[1]
-            ca = (re.search(r"\[([A-Z]{3})\]", arr) or [None, arr[:3].upper()])[1]
-            png = os.path.join(rep, f"{date_jour}_{cd}_{ca}_aller-{dt_a.strftime('%Y-%m-%d')}.png")
-            dt_af, dt_rf = dt_a + timedelta(days=3), dt_r + timedelta(days=3)
-            info_d = f"{dt_a.strftime('%d/%m/%Y')} au {dt_af.strftime('%d/%m/%Y')} / {dt_r.strftime('%d/%m/%Y')} au {dt_rf.strftime('%d/%m/%Y')}"
-            px_min, da_ret, dr_ret, comp_ret, ag_ret = "Non trouvé", "", "", "", ""
-
-            for tent in range(4):
-                br = p.chromium.launch(headless=True)
-                ctx = br.new_context(viewport={"width": 1280, "height": 1400}, user_agent="Mozilla/5.0 Chrome/131.0.0.0")
-                page = ctx.new_page()
-                try:
-                    page.goto("https://www.flexivol.fr/", wait_until="domcontentloaded", timeout=60000)
-                    page.wait_for_timeout(2500)
-                    fermer_popups(page)
-                    ar = page.locator("text='Aller-retour'").first
-                    if ar.count() > 0 and ar.is_visible():
-                        ar.click(force=True)
-                    remplir_aero(page, False, cd, dep.split(",")[0].strip())
-                    fermer_popups(page)
-                    remplir_aero(page, True, ca, arr.split(",")[0].strip())
-                    fermer_popups(page)
-                    if f"[{cd}]" not in (get_champ_aero(page, False).input_value() or "") or f"[{ca}]" not in (get_champ_aero(page, True).input_value() or ""):
-                        if tent < 3:
-                            time.sleep(4)
-                            continue
-                    activer_flex(page)
-                    sel_dates(page, False, dt_a, dt_af)
-                    sel_dates(page, True, dt_r, dt_rf)
-                    hs = page.locator(".ui-slider-handle:visible")
-                    if hs.count() >= 2:
-                        hs.nth(0).click(force=True)
-                        for _ in range(15):
-                            page.keyboard.press("ArrowLeft")
-                        hs.nth(1).click(force=True)
-                        for _ in range(30):
-                            page.keyboard.press("ArrowRight")
-                    nb_p = len(ctx.pages)
-                    page.locator("button:has-text('Comparer les prix'):visible, button:has-text('Comparer'):visible").first.click(force=True)
-                    page.wait_for_timeout(4000)
-                    if len(ctx.pages) > nb_p:
-                        page = ctx.pages[-1]
-                        page.wait_for_load_state("domcontentloaded", timeout=30000)
-                    if "Insufficient Storage" in page.content():
-                        if tent < 3:
-                            time.sleep(15 * (tent + 1))
-                            continue
-                        px_min = "Erreur serveur Flexivol (507 Storage)"
-                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1400})
-                        break
-                    page.wait_for_selector("table td", timeout=60000)
-                    page.wait_for_timeout(15000)
-                    best = lire_grille(page, str(dt_a.year), str(dt_r.year))
-                    h_clip = 1350
-                    if best:
-                        px_min, da_ret, dr_ret = f"{best['prix']} €", best["da"], best["dr"]
-                        cel = page.locator("table tr").nth(best["row"]).locator("th,td").nth(best["col"])
-                        cel.scroll_into_view_if_needed()
-                        cel.click(force=True)
-                        page.wait_for_timeout(5000)
-                        bd = page.locator("text='Détails des résultats'").first
-                        if bd.count() > 0:
-                            bd.scroll_into_view_if_needed()
-                        page.evaluate("window.scrollTo(0, 1000)")
-                        page.wait_for_timeout(1000)
-                        page.evaluate("window.scrollTo(0, 0)")
-                        page.wait_for_timeout(1000)
-                        comp_ret, ag_ret, h_clip = lire_offre(page)
-                    page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": h_clip}, animations="disabled")
-                    break
-                except Exception as e:
-                    if tent < 3:
-                        time.sleep(10)
-                        continue
-                    try:
-                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1350})
-                    except Exception:
-                        pass
-                    px_min = f"Erreur: {str(e)[:45]}"
-                    break
-                finally:
-                    ctx.close()
-                    br.close()
-            requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]}, timeout=30)
-            time.sleep(10)
