@@ -103,6 +103,7 @@ def est_ag(nom):
     n = re.sub(r"\s+", "", nom.lower())
     return any(re.sub(r"\s+", "", ag.lower()) in n for ag in AGENCES)
 
+
 def lire_offre(page):
     zy = 880
     b = page.locator("text='Détails des résultats'").first
@@ -138,7 +139,6 @@ def lire_offre(page):
             pass
     mh = page.evaluate("() => Math.max(document.body.scrollHeight, 1400)")
     return ", ".join(comps), ag_ok, min(clip_h, mh)
-
 
 def fermer_popups(page):
     for txt in ["Tout accepter", "Accepter", "Continuer sans accepter"]:
@@ -199,81 +199,59 @@ def activer_flex(page):
             bx = t.bounding_box()
             if bx:
                 page.mouse.click(bx["x"] - 20, bx["y"] + bx["height"] / 2)
-                page.wait_for_timeout(500)
+                page.wait_for_timeout(450)
             if "→" not in (cd.input_value() or "") and t.is_visible():
                 t.click(force=True)
-                page.wait_for_timeout(500)
+                page.wait_for_timeout(450)
         if "→" in (champ_date(page, False).input_value() or "") and "→" in (champ_date(page, True).input_value() or ""):
             break
 
 
 def sel_dates(page, ret, dt1, dt2):
     cible = champ_date(page, ret)
-    plage = f"{dt1.strftime('%d/%m/%Y')} → {dt2.strftime('%d/%m/%Y')}"
-    cible.evaluate("""(el, val) => {
-        el.removeAttribute('readonly');
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(el, val);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-    }""", plage)
-    page.wait_for_timeout(400)
-    if dt1.strftime("%d/%m/%Y") in (cible.input_value() or ""):
-        return
-
-    cible.focus()
-    page.keyboard.press("Enter")
-    page.wait_for_timeout(600)
     bx_c = cible.bounding_box()
     if bx_c:
         page.mouse.click(bx_c["x"] + bx_c["width"] / 2, bx_c["y"] + bx_c["height"] / 2)
-        page.wait_for_timeout(600)
+    else:
+        cible.click(force=True)
+    page.wait_for_timeout(700)
 
-    print("CAL_DOM:", page.evaluate("""() => {
-        const res = [];
-        document.querySelectorAll('div, table, ul').forEach(el => {
-            const r = el.getBoundingClientRect();
-            const txt = (el.innerText || '').trim();
-            if (r.width > 180 && r.height > 150 && r.top > 200 && r.top < 700 && txt.includes('2026')) {
-                res.push({tag: el.tagName, cls: el.className, top: Math.round(r.top), left: Math.round(r.left), txt: txt.slice(0, 120)});
-            }
-        });
-        return JSON.stringify(res.slice(0, 5));
-    }"""))
+    if not ret:
+        print("CAL_INFO:", page.evaluate("""() => {
+            const out = [];
+            document.querySelectorAll('*').forEach(el => {
+                const s = window.getComputedStyle(el);
+                const r = el.getBoundingClientRect();
+                if (s.display !== 'none' && s.visibility !== 'hidden' && (s.position === 'absolute' || s.position === 'fixed') && r.width > 200 && r.height > 150) {
+                    out.push({tag: el.tagName, cls: String(el.className).slice(0,80), top: Math.round(r.top), left: Math.round(r.left), txt: (el.innerText||'').slice(0,100)});
+                }
+            });
+            return JSON.stringify(out.slice(0, 6));
+        }"""))
 
     for dtc in [dt1, dt2]:
         mois_nom = [k for k, v in MOIS.items() if v == dtc.month and len(k) >= 4][0]
         for _ in range(24):
-            entete_bx = None
-            for h in page.locator("div:visible, span:visible, th:visible, p:visible, h2:visible, h3:visible").all():
-                bx = h.bounding_box()
-                if bx and 220 <= bx["y"] <= 650 and 12 <= bx["height"] <= 55 and bx["width"] <= 380:
-                    tx = (h.inner_text() or "").strip().lower()
-                    if any(m in tx for m in MOIS if len(m) >= 4) and re.search(r"20\d{2}", tx):
-                        entete_bx = "OK" if (mois_nom in tx and str(dtc.year) in tx) else bx
-                        break
-            if entete_bx == "OK" or not entete_bx:
+            cal = page.locator(".flatpickr-calendar.open, .react-datepicker, [role='dialog']:visible, [class*='calendar']:visible, [class*='datepicker']:visible").first
+            ht = (cal.inner_text() if cal.count() > 0 else "").lower()
+            if mois_nom in ht and str(dtc.year) in ht:
                 break
-            clic_ok = False
-            for btn in page.locator("button:visible, [role='button']:visible, svg:visible").all():
-                bx = btn.bounding_box()
-                if bx and abs(bx["y"] - entete_bx["y"]) <= 30 and bx["x"] > entete_bx["x"] and bx["width"] <= 65:
-                    page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
-                    page.wait_for_timeout(350)
-                    clic_ok = True
-                    break
-            if not clic_ok:
+            bn = page.locator(".flatpickr-next-month:visible, .react-datepicker__navigation--next:visible, [class*='next']:visible, button[aria-label*='suivant' i]:visible, button[aria-label*='next' i]:visible").last
+            if bn.count() > 0:
+                bn.click(force=True)
+                page.wait_for_timeout(250)
+            else:
+                break
+        cal = page.locator(".flatpickr-calendar.open, .react-datepicker, [role='dialog']:visible, [class*='calendar']:visible, [class*='datepicker']:visible").first
+        scope = cal if cal.count() > 0 else page
+        js = str(dtc.day)
+        for el in scope.locator(f".flatpickr-day:text-is('{js}'):visible, .react-datepicker__day:text-is('{js}'):visible, button:text-is('{js}'):visible, td:text-is('{js}'):visible, div:text-is('{js}'):visible").all():
+            cl = (el.get_attribute("class") or "").lower()
+            if "outside" not in cl and "disabled" not in cl and "prevmonth" not in cl and "nextmonth" not in cl:
+                el.click(force=True)
+                page.wait_for_timeout(400)
                 break
 
-        js = str(dtc.day)
-        for el in page.locator(f"button:text-is('{js}'):visible, td:text-is('{js}'):visible, div:text-is('{js}'):visible, span:text-is('{js}'):visible").all():
-            bx = el.bounding_box()
-            cl = (el.get_attribute("class") or "").lower()
-            if bx and 280 <= bx["y"] <= 820 and 16 <= bx["width"] <= 65 and 16 <= bx["height"] <= 65:
-                if "outside" not in cl and "disabled" not in cl and "muted" not in cl:
-                    page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
-                    page.wait_for_timeout(500)
-                    break
 
 with sync_playwright() as p:
     cc = {"code", "aeroport", "ville", "depart", "destination"}
@@ -301,13 +279,13 @@ with sync_playwright() as p:
             info_d = f"{dt_a.strftime('%d/%m/%Y')} au {dt_af.strftime('%d/%m/%Y')} / {dt_r.strftime('%d/%m/%Y')} au {dt_rf.strftime('%d/%m/%Y')}"
             px_min, da_ret, dr_ret, comp_ret, ag_ret = "Non trouvé", "", "", "", ""
 
-            for tent in range(4):
+            for tent in range(2):
                 br = p.chromium.launch(headless=True)
                 ctx = br.new_context(viewport={"width": 1280, "height": 1400}, user_agent="Mozilla/5.0 Chrome/131.0.0.0")
                 page = ctx.new_page()
                 try:
-                    page.goto("https://www.flexivol.fr/", wait_until="domcontentloaded", timeout=60000)
-                    page.wait_for_timeout(2500)
+                    page.goto("https://www.flexivol.fr/", wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(2000)
                     fermer_popups(page)
                     ar = page.locator("text='Aller-retour'").first
                     if ar.count() > 0 and ar.is_visible():
@@ -317,18 +295,14 @@ with sync_playwright() as p:
                     remplir_aero(page, True, ca, arr.split(",")[0].strip())
                     fermer_popups(page)
                     if f"[{cd}]" not in (champ_aero(page, False).input_value() or "") or f"[{ca}]" not in (champ_aero(page, True).input_value() or ""):
-                        if tent < 3:
-                            time.sleep(4)
+                        if tent < 1:
                             continue
                     activer_flex(page)
                     sel_dates(page, False, dt_a, dt_af)
                     sel_dates(page, True, dt_r, dt_rf)
                     if dt_a.strftime("%d/%m/%Y") not in (champ_date(page, False).input_value() or ""):
-                        if tent < 3:
-                            time.sleep(3)
+                        if tent < 1:
                             continue
-                        champ_date(page, False).click(force=True)
-                        page.wait_for_timeout(600)
                         page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 900})
                         px_min = "Erreur calendrier"
                         break
@@ -346,15 +320,8 @@ with sync_playwright() as p:
                     if len(ctx.pages) > nb_p:
                         page = ctx.pages[-1]
                         page.wait_for_load_state("domcontentloaded", timeout=30000)
-                    if "Insufficient Storage" in page.content():
-                        if tent < 3:
-                            time.sleep(15 * (tent + 1))
-                            continue
-                        px_min = "Erreur serveur Flexivol (507 Storage)"
-                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1400})
-                        break
-                    page.wait_for_selector("table td", timeout=60000)
-                    page.wait_for_timeout(15000)
+                    page.wait_for_selector("table td", timeout=30000)
+                    page.wait_for_timeout(12000)
                     best = lire_grille(page, str(dt_a.year), str(dt_r.year))
                     h_clip = 1350
                     if best:
@@ -374,8 +341,7 @@ with sync_playwright() as p:
                     page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": h_clip}, animations="disabled")
                     break
                 except Exception as e:
-                    if tent < 3:
-                        time.sleep(10)
+                    if tent < 1:
                         continue
                     try:
                         page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1350})
@@ -387,5 +353,4 @@ with sync_playwright() as p:
                     ctx.close()
                     br.close()
             requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]}, timeout=30)
-            time.sleep(10)
-            
+            time.sleep(5)
