@@ -214,17 +214,40 @@ def fixer_dates_jqui(page, dt_a, dt_af, dt_r, dt_rf):
                 window.jQuery(el).trigger('change');
             }
         }
-        if (window.jQuery) {
-            const sl = window.jQuery('.ui-slider');
-            if (sl.length && sl.slider) {
-                const mn = sl.slider('option', 'min') || 1;
-                const mx = sl.slider('option', 'max') || 30;
-                sl.slider('values', [mn, mx]);
-                sl.trigger('slidechange', { values: [mn, mx] });
-            }
-        }
     }""", paires)
     page.wait_for_timeout(600)
+
+
+def elargir_duree(page):
+    page.evaluate("""() => {
+        const mn = document.querySelector('#min_duration, input[name*="min_duration"], input[id*="min_stay"]');
+        const mx = document.querySelector('#max_duration, input[name*="max_duration"], input[id*="max_stay"]');
+        if (mn) { mn.value = '1'; mn.dispatchEvent(new Event('change', { bubbles: true })); }
+        if (mx) { mx.value = '30'; mx.dispatchEvent(new Event('change', { bubbles: true })); }
+    }""")
+    handles = []
+    for el in page.locator("[role='slider']:visible, .ui-slider-handle:visible, .noUi-handle:visible, span:visible, div:visible, button:visible").all():
+        try:
+            bx = el.bounding_box()
+            if bx and 355 <= bx["y"] <= 435 and 12 <= bx["width"] <= 34 and 12 <= bx["height"] <= 34:
+                if abs(bx["width"] - bx["height"]) <= 6 and 230 <= bx["x"] <= 1050:
+                    handles.append((bx["x"], bx["y"], bx["width"], bx["height"], el))
+        except Exception:
+            pass
+    handles.sort(key=lambda t: t[0])
+    if len(handles) >= 2:
+        h_g, h_d = handles[0], handles[-1]
+        page.mouse.move(h_g[0] + h_g[2] / 2, h_g[1] + h_g[3] / 2)
+        page.mouse.down()
+        page.mouse.move(230, h_g[1] + h_g[3] / 2, steps=10)
+        page.mouse.up()
+        page.wait_for_timeout(300)
+
+        page.mouse.move(h_d[0] + h_d[2] / 2, h_d[1] + h_d[3] / 2)
+        page.mouse.down()
+        page.mouse.move(1020, h_d[1] + h_d[3] / 2, steps=10)
+        page.mouse.up()
+        page.wait_for_timeout(400)
 
 with sync_playwright() as p:
     cc = {"code", "aeroport", "ville", "depart", "destination"}
@@ -272,6 +295,7 @@ with sync_playwright() as p:
                             continue
                     activer_flex(page)
                     fixer_dates_jqui(page, dt_a, dt_af, dt_r, dt_rf)
+                    elargir_duree(page)
                     if page.locator("#date_flight_1").input_value() != dt_a.strftime("%d/%m/%Y"):
                         if tent < 1:
                             continue
@@ -318,4 +342,3 @@ with sync_playwright() as p:
                     br.close()
             requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]}, timeout=30)
             time.sleep(5)
-            
