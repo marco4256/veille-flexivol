@@ -156,8 +156,8 @@ def remplir_aero(page, est_dest, code, ville):
     ch.click(force=True)
     page.wait_for_timeout(200)
     ch.fill("")
-    ch.type(code if len(code) == 3 else ville, delay=90)
-    page.wait_for_timeout(1500)
+    ch.type(ville if len(ville) >= 3 else code, delay=80)
+    page.wait_for_timeout(1800)
     for c in page.locator(f"text='[{code}]'").all():
         box = c.bounding_box()
         if box and box["y"] > 180:
@@ -165,9 +165,32 @@ def remplir_aero(page, est_dest, code, ville):
                 c.click(force=True)
                 page.wait_for_timeout(500)
                 return
-    page.keyboard.press("ArrowDown")
-    page.keyboard.press("Enter")
-    page.wait_for_timeout(500)
+    ch.fill("")
+    ch.type(code, delay=100)
+    page.wait_for_timeout(1800)
+    for c in page.locator(f"text='[{code}]'").all():
+        box = c.bounding_box()
+        if box and box["y"] > 180:
+            c.click(force=True)
+            page.wait_for_timeout(500)
+            return
+
+
+def activer_flex(page):
+    for _ in range(3):
+        inps = page.locator("input:visible")
+        nb_f = sum(1 for i in range(inps.count()) if "→" in (inps.nth(i).input_value() or ""))
+        if nb_f >= 2:
+            return
+        for t in page.locator("text='Dates flexibles'").all():
+            bx = t.bounding_box()
+            if bx:
+                parent = t.locator("..")
+                sw = parent.locator("button, input, label, span, div").first
+                if sw.count() > 0:
+                    sw.click(force=True)
+                page.mouse.click(bx["x"] - 18, bx["y"] + bx["height"] / 2)
+                page.wait_for_timeout(400)
 
 
 def sel_dates(page, est_retour, dt1, dt2):
@@ -255,26 +278,12 @@ with sync_playwright() as p:
 
                     v_dep = get_champ_aero(page, False).input_value() or ""
                     v_arr = get_champ_aero(page, True).input_value() or ""
-                    if cd not in v_dep or ca not in v_arr:
+                    if f"[{cd}]" not in v_dep or f"[{ca}]" not in v_arr:
                         if tent < 3:
                             time.sleep(4)
                             continue
 
-                    for _ in range(2):
-                        if sum(1 for i in range(page.locator("input:visible").count()) if "→" in (page.locator("input:visible").nth(i).input_value() or "")) >= 2:
-                            break
-                        switches = page.locator("button[role='switch']:visible, input[type='checkbox']:visible")
-                        if switches.count() >= 2:
-                            for idx_s in range(2):
-                                switches.nth(idx_s).click(force=True)
-                                page.wait_for_timeout(300)
-                        else:
-                            for t in page.locator("text='Dates flexibles'").all():
-                                bx = t.bounding_box()
-                                if bx:
-                                    page.mouse.click(bx["x"] - 16, bx["y"] + bx["height"] / 2)
-                                    page.wait_for_timeout(400)
-
+                    activer_flex(page)
                     sel_dates(page, False, dt_a, dt_af)
                     sel_dates(page, True, dt_r, dt_rf)
 
