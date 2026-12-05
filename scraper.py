@@ -140,30 +140,50 @@ def fermer_popups(page):
         page.wait_for_timeout(300)
 
 
-def remplir_aero(page, dest, code, ville):
-    ch = page.locator("input[placeholder*='Ville ou aéroport']:visible").first if dest else page.locator("input[type='text']:visible").nth(0)
-    if ch.count() == 0:
-        ch = page.locator("input[type='text']:visible").nth(1 if dest else 0)
+def get_champ_aero(page, est_dest):
+    for inp in page.locator("input:visible").all():
+        box = inp.bounding_box()
+        if box and 150 <= box["y"] <= 340:
+            if not est_dest and box["x"] < 550:
+                return inp
+            if est_dest and box["x"] >= 550:
+                return inp
+    return page.locator("input:visible").nth(1 if est_dest else 0)
+
+
+def remplir_aero(page, est_dest, code, ville):
+    ch = get_champ_aero(page, est_dest)
     ch.click(force=True)
+    page.wait_for_timeout(200)
     ch.fill("")
     ch.type(code if len(code) == 3 else ville, delay=90)
     page.wait_for_timeout(1500)
     for c in page.locator(f"text='[{code}]'").all():
-        if c.bounding_box() and c.bounding_box()["y"] > 140:
-            c.click(force=True)
-            page.wait_for_timeout(500)
-            return
+        box = c.bounding_box()
+        if box and box["y"] > 180:
+            if (not est_dest and box["x"] < 650) or (est_dest and box["x"] > 450):
+                c.click(force=True)
+                page.wait_for_timeout(500)
+                return
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
     page.wait_for_timeout(500)
 
 
-def sel_dates(page, idx, dt1, dt2):
-    inps = page.locator("input:visible")
-    cibles = [inps.nth(i) for i in range(inps.count())
-              if "→" in (inps.nth(i).input_value() or "") or re.search(r"\d{2}/\d{2}/\d{4}", inps.nth(i).input_value() or "")]
-    ch = cibles[idx] if idx < len(cibles) else inps.nth(2 + idx)
-    ch.click(force=True)
+def sel_dates(page, est_retour, dt1, dt2):
+    cible = None
+    for inp in page.locator("input:visible").all():
+        box = inp.bounding_box()
+        if box and 240 <= box["y"] <= 430:
+            if not est_retour and box["x"] < 550:
+                cible = inp
+                break
+            if est_retour and box["x"] >= 550:
+                cible = inp
+                break
+    if not cible:
+        cible = page.locator("input:visible").nth(3 if est_retour else 2)
+    cible.click(force=True)
     page.wait_for_timeout(700)
     for dtc in [dt1, dt2]:
         for _ in range(24):
@@ -227,12 +247,15 @@ with sync_playwright() as p:
                     ar = page.locator("text='Aller-retour'").first
                     if ar.count() > 0 and ar.is_visible():
                         ar.click(force=True)
+
                     remplir_aero(page, False, cd, dep.split(",")[0].strip())
                     fermer_popups(page)
                     remplir_aero(page, True, ca, arr.split(",")[0].strip())
                     fermer_popups(page)
 
-                    if ca not in (page.locator("input[type='text']:visible").nth(1).input_value() or ""):
+                    v_dep = get_champ_aero(page, False).input_value() or ""
+                    v_arr = get_champ_aero(page, True).input_value() or ""
+                    if cd not in v_dep or ca not in v_arr:
                         if tent < 3:
                             time.sleep(4)
                             continue
@@ -240,13 +263,20 @@ with sync_playwright() as p:
                     for _ in range(2):
                         if sum(1 for i in range(page.locator("input:visible").count()) if "→" in (page.locator("input:visible").nth(i).input_value() or "")) >= 2:
                             break
-                        for t in page.locator("text='Dates flexibles'").all():
-                            if t.bounding_box():
-                                page.mouse.click(t.bounding_box()["x"] - 22, t.bounding_box()["y"] + 10)
-                                page.wait_for_timeout(400)
+                        switches = page.locator("button[role='switch']:visible, input[type='checkbox']:visible")
+                        if switches.count() >= 2:
+                            for idx_s in range(2):
+                                switches.nth(idx_s).click(force=True)
+                                page.wait_for_timeout(300)
+                        else:
+                            for t in page.locator("text='Dates flexibles'").all():
+                                bx = t.bounding_box()
+                                if bx:
+                                    page.mouse.click(bx["x"] - 16, bx["y"] + bx["height"] / 2)
+                                    page.wait_for_timeout(400)
 
-                    sel_dates(page, 0, dt_a, dt_af)
-                    sel_dates(page, 1, dt_r, dt_rf)
+                    sel_dates(page, False, dt_a, dt_af)
+                    sel_dates(page, True, dt_r, dt_rf)
 
                     hs = page.locator(".ui-slider-handle:visible")
                     if hs.count() >= 2:
