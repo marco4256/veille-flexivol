@@ -16,7 +16,7 @@ MOIS = {
     "janvier": 1, "janv": 1, "février": 2, "fevrier": 2, "févr": 2, "fevr": 2,
     "mars": 3, "avril": 4, "avr": 4, "mai": 5, "juin": 6, "juillet": 7, "juil": 7,
     "août": 8, "aout": 8, "septembre": 9, "sept": 9, "octobre": 10, "oct": 10,
-    "novembre": 11, "nov": 11, "décembre": 12, "decembre": 12, "déc": 12, "dec": 12
+    "novembre": 11, "novembre": 11, "décembre": 12, "decembre": 12, "déc": 12, "dec": 12
 }
 AGENCES = [
     "Opodo", "Expedia", "eDreams", "Go Voyages", "GoVoyages", "Lastminute",
@@ -199,8 +199,30 @@ def activer_flex(page):
 
 def sel_dates(page, ret, dt1, dt2):
     cible = champ_date(page, ret)
+    if not ret:
+        print("DATE_FIELD:", cible.evaluate("""el => JSON.stringify({
+            tag: el.tagName, id: el.id, name: el.name, cls: el.className,
+            val: el.value, p_html: el.parentElement ? el.parentElement.outerHTML.slice(0, 500) : ''
+        })"""))
+
     cible.click(force=True)
-    page.wait_for_timeout(600)
+    page.wait_for_timeout(500)
+    bx = cible.bounding_box()
+    if bx:
+        page.mouse.click(bx["x"] + bx["width"] - 15, bx["y"] + bx["height"] / 2)
+        page.wait_for_timeout(500)
+
+    if not ret:
+        print("OPEN_CAL:", page.evaluate("""() => JSON.stringify(
+            Array.from(document.querySelectorAll('div, table, ul, section'))
+                .filter(el => {
+                    const r = el.getBoundingClientRect();
+                    const t = el.innerText || '';
+                    return r.width > 180 && r.height > 140 && (t.includes('2026') || t.includes('janv') || t.includes('déc'));
+                })
+                .map(el => ({tag: el.tagName, id: el.id, cls: String(el.className).slice(0, 70), top: Math.round(el.getBoundingClientRect().top), txt: el.innerText.slice(0, 90)}))
+                .slice(0, 5)
+        )"""))
 
     for dtc in [dt1, dt2]:
         mois_nom = [k for k, v in MOIS.items() if v == dtc.month and len(k) >= 4][0]
@@ -326,3 +348,4 @@ with sync_playwright() as p:
                     br.close()
             requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]}, timeout=30)
             time.sleep(5)
+            
