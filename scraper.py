@@ -6,7 +6,6 @@ WEBHOOK_URL = os.environ["SHEET_WEBHOOK_URL"]
 TOKEN = os.environ["SHEET_TOKEN"]
 
 data = requests.get(f"{WEBHOOK_URL}?token={TOKEN}", timeout=30).json()
-print("JSON:", len(data.get("departs", [])), len(data.get("destinations", [])))
 departs = data.get("departs", [])
 destinations = data.get("destinations", [])
 date_jour = datetime.now().strftime("%Y-%m-%d")
@@ -62,7 +61,7 @@ def parse_dt(val):
     return None
 
 
-def norm_date_cell(txt, annee_def):
+def norm_dt(txt, annee_def):
     t = txt.strip().lower()
     m = re.search(r"(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", t)
     if m:
@@ -78,30 +77,29 @@ def lire_grille(page, ya, yr):
     cols, h_idx, best = [], -1, None
     for r in range(rows.count()):
         txts = [c.inner_text().strip() for c in rows.nth(r).locator("th,td").all()]
-        if h_idx == -1 and sum(1 for t in txts if norm_date_cell(t, ya)) >= 2:
+        if h_idx == -1 and sum(1 for t in txts if norm_dt(t, ya)) >= 2:
             cols, h_idx = txts, r
             break
     for r in range(h_idx + 1, rows.count()):
         cells = rows.nth(r).locator("th,td").all()
         d_ret, off = "", 0
         for c, cell in enumerate(cells):
-            d_cand = norm_date_cell(cell.inner_text(), yr)
-            if d_cand:
-                d_ret = d_cand
-                off = -1 if (c == 1 and cols and not norm_date_cell(cols[0], ya)) else 0
+            dc = norm_dt(cell.inner_text(), yr)
+            if dc:
+                d_ret, off = dc, (-1 if c == 1 and cols and not norm_dt(cols[0], ya) else 0)
                 break
         for c, cell in enumerate(cells):
             t = cell.inner_text().strip()
             dig = re.sub(r"\D", "", t.split(",")[0]) if "€" in t else ""
             if dig and int(dig) > 20:
                 px = int(dig)
-                da = norm_date_cell(cols[c + off], ya) if 0 <= c + off < len(cols) else ""
+                da = norm_dt(cols[c + off], ya) if 0 <= c + off < len(cols) else ""
                 if not best or px < best["prix"]:
                     best = {"prix": px, "row": r, "col": c, "da": da, "dr": d_ret}
     return best
 
 
-def est_agence(nom):
+def est_ag(nom):
     n = re.sub(r"\s+", "", nom.lower())
     return any(re.sub(r"\s+", "", ag.lower()) in n for ag in AGENCES)
 
@@ -123,7 +121,7 @@ def lire_offre(page):
                              (i.get_attribute("src") or "").split("/")[-1].split("?")[0])
                             for i in el.locator("img").all()]
                     for alt, src in imgs:
-                        if est_agence(alt) or est_agence(src):
+                        if est_ag(alt) or est_ag(src):
                             ag_ok = next((ag for ag in AGENCES if re.sub(r"\s+", "", ag.lower()) in re.sub(r"\s+", "", (alt + src).lower())), alt)
                             break
                     if not ag_ok:
@@ -131,7 +129,7 @@ def lire_offre(page):
                     for alt, src in imgs:
                         alt = alt.strip()
                         if 1 < len(alt) < 40 and not re.search(r"logo|icon|flèche|arrow|avion|plane|bagage", alt, re.I):
-                            if not est_agence(alt) and alt not in comps:
+                            if not est_ag(alt) and alt not in comps:
                                 comps.append(alt)
                         m = re.search(r"(?:^|[_-])([A-Z0-9]{2})(?:\.|[_-])", src.upper())
                         if m and m.group(1) in IATA and IATA[m.group(1)] not in comps:
@@ -155,25 +153,23 @@ def fermer_popups(page):
         page.wait_for_timeout(300)
 
 
-def get_champ_aero(page, est_dest):
+def champ_aero(page, dest):
     for inp in page.locator("input:visible").all():
         box = inp.bounding_box()
-        if box and 150 <= box["y"] <= 340 and ((not est_dest and box["x"] < 550) or (est_dest and box["x"] >= 550)):
+        if box and 150 <= box["y"] <= 340 and ((not dest and box["x"] < 550) or (dest and box["x"] >= 550)):
             return inp
-    return page.locator("input:visible").nth(1 if est_dest else 0)
+    return page.locator("input:visible").nth(1 if dest else 0)
 
 
-def remplir_aero(page, est_dest, code, ville):
-    ch = get_champ_aero(page, est_dest)
+def remplir_aero(page, dest, code, ville):
+    ch = champ_aero(page, dest)
     ch.click(force=True)
-    page.wait_for_timeout(200)
     ch.fill("")
     ch.type(ville if len(ville) >= 3 else code, delay=80)
     page.wait_for_timeout(1800)
     for it in page.locator("li:visible, div[role='option']:visible, div[class*='item']:visible, div[class*='option']:visible").all():
         try:
-            box = it.bounding_box()
-            if box and box["y"] > 180 and re.search(rf"\b{re.escape(code)}\b", it.inner_text() or ""):
+            if it.bounding_box() and it.bounding_box()["y"] > 180 and re.search(rf"\b{re.escape(code)}\b", it.inner_text() or ""):
                 it.click(force=True)
                 page.wait_for_timeout(500)
                 return
@@ -186,28 +182,11 @@ def remplir_aero(page, est_dest, code, ville):
             return
 
 
-def activer_flex(page):
-    for _ in range(3):
-        inps = page.locator("input:visible")
-        if sum(1 for i in range(inps.count()) if "→" in (inps.nth(i).input_value() or "")) >= 2:
-            return
-        for t in page.locator("text='Dates flexibles'").all():
-            try:
-                if t.is_visible():
-                    t.click(force=True)
-                    page.wait_for_timeout(400)
-            except Exception:
-                bx = t.bounding_box()
-                if bx:
-                    page.mouse.click(bx["x"] - 18, bx["y"] + bx["height"] / 2)
-                    page.wait_for_timeout(400)
-
-
-def sel_dates(page, est_retour, dt1, dt2):
+def sel_dates(page, ret, dt1, dt2):
     cible = next((inp for inp in page.locator("input:visible").all()
                   if inp.bounding_box() and 240 <= inp.bounding_box()["y"] <= 430
-                  and ((not est_retour and inp.bounding_box()["x"] < 550) or (est_retour and inp.bounding_box()["x"] >= 550))),
-                 page.locator("input:visible").nth(3 if est_retour else 2))
+                  and ((not ret and inp.bounding_box()["x"] < 550) or (ret and inp.bounding_box()["x"] >= 550))),
+                 page.locator("input:visible").nth(3 if ret else 2))
     cible.click(force=True)
     page.wait_for_timeout(600)
     for dtc in [dt1, dt2]:
@@ -233,21 +212,21 @@ def sel_dates(page, est_retour, dt1, dt2):
 
 
 with sync_playwright() as p:
-    c_code = {"code", "aeroport", "ville", "depart", "destination"}
-    c_da = {"datealler", "aller", "datedepart", "debut"}
-    c_dr = {"dateretour", "retour", "fin"}
-    def_a, def_r = next(((get_val(r, c_da), get_val(r, c_dr)) for r in destinations if get_val(r, c_da) and get_val(r, c_dr)), ("", ""))
+    cc = {"code", "aeroport", "ville", "depart", "destination"}
+    cda = {"datealler", "aller", "datedepart", "debut"}
+    cdr = {"dateretour", "retour", "fin"}
+    def_a, def_r = next(((get_val(r, cda), get_val(r, cdr)) for r in destinations if get_val(r, cda) and get_val(r, cdr)), ("", ""))
 
     for d_row in departs:
-        dep = get_val(d_row, c_code)
+        dep = get_val(d_row, cc)
         if not dep:
             continue
         cur_a, cur_r = def_a, def_r
         for a_row in destinations:
-            arr = get_val(a_row, c_code)
+            arr = get_val(a_row, cc)
             if not arr:
                 continue
-            cur_a, cur_r = get_val(a_row, c_da) or cur_a, get_val(a_row, c_dr) or cur_r
+            cur_a, cur_r = get_val(a_row, cda) or cur_a, get_val(a_row, cdr) or cur_r
             dt_a, dt_r = parse_dt(cur_a), parse_dt(cur_r)
             if not dt_a or not dt_r:
                 continue
@@ -273,11 +252,17 @@ with sync_playwright() as p:
                     fermer_popups(page)
                     remplir_aero(page, True, ca, arr.split(",")[0].strip())
                     fermer_popups(page)
-                    if f"[{cd}]" not in (get_champ_aero(page, False).input_value() or "") or f"[{ca}]" not in (get_champ_aero(page, True).input_value() or ""):
+                    if f"[{cd}]" not in (champ_aero(page, False).input_value() or "") or f"[{ca}]" not in (champ_aero(page, True).input_value() or ""):
                         if tent < 3:
                             time.sleep(4)
                             continue
-                    activer_flex(page)
+                    for _ in range(3):
+                        if sum(1 for i in range(page.locator("input:visible").count()) if "→" in (page.locator("input:visible").nth(i).input_value() or "")) >= 2:
+                            break
+                        for t in page.locator("text='Dates flexibles'").all():
+                            if t.is_visible():
+                                t.click(force=True)
+                                page.wait_for_timeout(400)
                     sel_dates(page, False, dt_a, dt_af)
                     sel_dates(page, True, dt_r, dt_rf)
                     hs = page.locator(".ui-slider-handle:visible")
@@ -306,4 +291,33 @@ with sync_playwright() as p:
                     best = lire_grille(page, str(dt_a.year), str(dt_r.year))
                     h_clip = 1350
                     if best:
-                        px_min, da_ret, dr_ret = f"{best['prix']} €",
+                        px_min, da_ret, dr_ret = f"{best['prix']} €", best["da"], best["dr"]
+                        cel = page.locator("table tr").nth(best["row"]).locator("th,td").nth(best["col"])
+                        cel.scroll_into_view_if_needed()
+                        cel.click(force=True)
+                        page.wait_for_timeout(5000)
+                        bd = page.locator("text='Détails des résultats'").first
+                        if bd.count() > 0:
+                            bd.scroll_into_view_if_needed()
+                        page.evaluate("window.scrollTo(0, 1000)")
+                        page.wait_for_timeout(1000)
+                        page.evaluate("window.scrollTo(0, 0)")
+                        page.wait_for_timeout(1000)
+                        comp_ret, ag_ret, h_clip = lire_offre(page)
+                    page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": h_clip}, animations="disabled")
+                    break
+                except Exception as e:
+                    if tent < 3:
+                        time.sleep(10)
+                        continue
+                    try:
+                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1350})
+                    except Exception:
+                        pass
+                    px_min = f"Erreur: {str(e)[:45]}"
+                    break
+                finally:
+                    ctx.close()
+                    br.close()
+            requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]}, timeout=30)
+            time.sleep(10)
