@@ -181,16 +181,32 @@ def remplir_aero(page, dest, code, ville):
             return
 
 
+def champ_date(page, ret):
+    for inp in page.locator("input:visible").all():
+        box = inp.bounding_box()
+        if box and 220 <= box["y"] <= 430 and ((not ret and box["x"] < 550) or (ret and box["x"] >= 550)):
+            return inp
+    return page.locator("input:visible").nth(3 if ret else 2)
+
+
+def activer_flex(page):
+    labels = page.locator("text='Dates flexibles'").all()
+    for idx, t in enumerate(labels[:2]):
+        cd = champ_date(page, idx == 1)
+        if "→" in (cd.input_value() or ""):
+            continue
+        bx = t.bounding_box()
+        if bx:
+            page.mouse.click(bx["x"] - 18, bx["y"] + bx["height"] / 2)
+            page.wait_for_timeout(450)
+        if "→" not in (cd.input_value() or "") and t.is_visible():
+            t.click(force=True)
+            page.wait_for_timeout(450)
+
+
 def sel_dates(page, ret, dt1, dt2):
-    cible = next((inp for inp in page.locator("input:visible").all()
-                  if inp.bounding_box() and 220 <= inp.bounding_box()["y"] <= 430
-                  and ((not ret and inp.bounding_box()["x"] < 550) or (ret and inp.bounding_box()["x"] >= 550))),
-                 page.locator("input:visible").nth(3 if ret else 2))
-    bx_c = cible.bounding_box()
-    if bx_c:
-        page.mouse.click(bx_c["x"] + bx_c["width"] - 18, bx_c["y"] + bx_c["height"] / 2)
-    else:
-        cible.click(force=True)
+    cible = champ_date(page, ret)
+    cible.click(force=True)
     page.wait_for_timeout(700)
     s_cal = "[class*='datepicker']:visible, [class*='calendar']:visible, [role='dialog']:visible"
     s_next = "[class*='next']:visible, button[aria-label*='suivant' i]:visible, button[aria-label*='next' i]:visible, button:has-text('›'):visible, button:has-text('>'):visible"
@@ -265,16 +281,10 @@ with sync_playwright() as p:
                         if tent < 3:
                             time.sleep(4)
                             continue
-                    for _ in range(3):
-                        if sum(1 for i in range(page.locator("input:visible").count()) if "→" in (page.locator("input:visible").nth(i).input_value() or "")) >= 2:
-                            break
-                        for t in page.locator("text='Dates flexibles'").all():
-                            if t.is_visible():
-                                t.click(force=True)
-                                page.wait_for_timeout(400)
+                    activer_flex(page)
                     sel_dates(page, False, dt_a, dt_af)
                     sel_dates(page, True, dt_r, dt_rf)
-                    if dt_a.strftime("%d/%m/%Y") not in (page.locator("input:visible").nth(2).input_value() or ""):
+                    if dt_a.strftime("%d/%m/%Y") not in (champ_date(page, False).input_value() or ""):
                         if tent < 3:
                             time.sleep(3)
                             continue
