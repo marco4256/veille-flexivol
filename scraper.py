@@ -151,7 +151,7 @@ def fermer_popups(page):
             btn.first.click(force=True)
             page.wait_for_timeout(400)
             break
-    if page.locator("text='Connexion'").is_visible():
+    if page.locator("input[type='password']:visible").count() > 0:
         page.keyboard.press("Escape")
         page.wait_for_timeout(300)
 
@@ -224,111 +224,4 @@ with sync_playwright() as p:
                 continue
             cur_a = get_val(a_row, c_da) or cur_a
             cur_r = get_val(a_row, c_dr) or cur_r
-            dt_a, dt_r = parse_dt(cur_a), parse_dt(cur_r)
-            if not dt_a or not dt_r:
-                continue
-
-            md, ma = re.search(r"\[([A-Z]{3})\]", dep), re.search(r"\[([A-Z]{3})\]", arr)
-            cd = md.group(1) if md else dep[:3].upper()
-            ca = ma.group(1) if ma else arr[:3].upper()
-            png = os.path.join(rep, f"{date_jour}_{cd}_{ca}_aller-{dt_a.strftime('%Y-%m-%d')}.png")
-            dt_af, dt_rf = dt_a + timedelta(days=3), dt_r + timedelta(days=3)
-            info_d = f"{dt_a.strftime('%d/%m/%Y')} au {dt_af.strftime('%d/%m/%Y')} / {dt_r.strftime('%d/%m/%Y')} au {dt_rf.strftime('%d/%m/%Y')}"
-            px_min, da_ret, dr_ret, comp_ret, ag_ret = "Non trouvé", "", "", "", ""
-
-            for tent in range(4):
-                br = p.chromium.launch(headless=True)
-                ctx = br.new_context(viewport={"width": 1280, "height": 1400}, user_agent="Mozilla/5.0 Chrome/131.0.0.0")
-                page = ctx.new_page()
-                try:
-                    page.goto("https://www.flexivol.fr/", wait_until="domcontentloaded", timeout=60000)
-                    page.wait_for_timeout(2500)
-                    fermer_popups(page)
-                    ar = page.locator("text='Aller-retour'").first
-                    if ar.count() > 0 and ar.is_visible():
-                        ar.click(force=True)
-                    remplir_aero(page, False, cd, dep.split(",")[0].strip())
-                    fermer_popups(page)
-                    remplir_aero(page, True, ca, arr.split(",")[0].strip())
-                    fermer_popups(page)
-
-                    if ca not in (page.locator("input[type='text']:visible").nth(1).input_value() or ""):
-                        if tent < 3:
-                            time.sleep(4)
-                            continue
-
-                    for _ in range(2):
-                        if sum(1 for i in range(page.locator("input:visible").count()) if "→" in (page.locator("input:visible").nth(i).input_value() or "")) >= 2:
-                            break
-                        for t in page.locator("text='Dates flexibles'").all():
-                            if t.bounding_box():
-                                page.mouse.click(t.bounding_box()["x"] - 22, t.bounding_box()["y"] + 10)
-                                page.wait_for_timeout(400)
-
-                    sel_dates(page, 0, dt_a, dt_af)
-                    sel_dates(page, 1, dt_r, dt_rf)
-
-                    hs = page.locator(".ui-slider-handle:visible")
-                    if hs.count() >= 2:
-                        hs.nth(0).click(force=True)
-                        for _ in range(15):
-                            page.keyboard.press("ArrowLeft")
-                        hs.nth(1).click(force=True)
-                        for _ in range(30):
-                            page.keyboard.press("ArrowRight")
-
-                    nb_p = len(ctx.pages)
-                    page.locator("button:has-text('Comparer les prix'):visible, button:has-text('Comparer'):visible").first.click(force=True)
-                    page.wait_for_timeout(4000)
-                    if len(ctx.pages) > nb_p:
-                        page = ctx.pages[-1]
-                        page.wait_for_load_state("domcontentloaded", timeout=30000)
-
-                    if "Insufficient Storage" in page.content():
-                        if tent < 3:
-                            time.sleep(15 * (tent + 1))
-                            continue
-                        px_min = "Erreur serveur Flexivol (507 Storage)"
-                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1400})
-                        break
-
-                    page.wait_for_selector("table td", timeout=60000)
-                    page.wait_for_timeout(15000)
-                    best = lire_grille(page, str(dt_a.year), str(dt_r.year))
-                    h_clip = 1350
-                    if best:
-                        px_min, da_ret, dr_ret = f"{best['prix']} €", best["da"], best["dr"]
-                        cel = page.locator("table tr").nth(best["row"]).locator("th,td").nth(best["col"])
-                        cel.scroll_into_view_if_needed()
-                        cel.click(force=True)
-                        page.wait_for_timeout(5000)
-                        bd = page.locator("text='Détails des résultats'").first
-                        if bd.count() > 0:
-                            bd.scroll_into_view_if_needed()
-                        page.evaluate("window.scrollTo(0, 1000)")
-                        page.wait_for_timeout(1000)
-                        page.evaluate("window.scrollTo(0, 0)")
-                        page.wait_for_timeout(1000)
-                        comp_ret, ag_ret, h_clip = lire_offre(page)
-
-                    page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": h_clip}, animations="disabled")
-                    break
-                except Exception as e:
-                    if tent < 3:
-                        time.sleep(10)
-                        continue
-                    try:
-                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1350})
-                    except Exception:
-                        pass
-                    px_min = f"Erreur: {str(e)[:45]}"
-                    break
-                finally:
-                    ctx.close()
-                    br.close()
-
-            requests.post(WEBHOOK_URL, json={
-                "token": TOKEN,
-                "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]
-            }, timeout=30)
-            time.sleep(10)
+            dt
