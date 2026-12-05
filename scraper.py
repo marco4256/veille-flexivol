@@ -190,28 +190,56 @@ def champ_date(page, ret):
 
 
 def activer_flex(page):
-    labels = page.locator("text='Dates flexibles'").all()
-    for idx, t in enumerate(labels[:2]):
-        cd = champ_date(page, idx == 1)
-        if "→" in (cd.input_value() or ""):
-            continue
-        bx = t.bounding_box()
-        if bx:
-            page.mouse.click(bx["x"] - 18, bx["y"] + bx["height"] / 2)
-            page.wait_for_timeout(450)
-        if "→" not in (cd.input_value() or "") and t.is_visible():
-            t.click(force=True)
-            page.wait_for_timeout(450)
+    for _ in range(3):
+        toggles = page.locator("label:has-text('Dates flexibles'), span:has-text('Dates flexibles')").all()
+        for idx, t in enumerate(toggles[:2]):
+            cd = champ_date(page, idx == 1)
+            if "→" in (cd.input_value() or ""):
+                continue
+            bx = t.bounding_box()
+            if bx:
+                page.mouse.click(bx["x"] - 20, bx["y"] + bx["height"] / 2)
+                page.wait_for_timeout(500)
+            if "→" not in (cd.input_value() or "") and t.is_visible():
+                t.click(force=True)
+                page.wait_for_timeout(500)
+        if "→" in (champ_date(page, False).input_value() or "") and "→" in (champ_date(page, True).input_value() or ""):
+            break
 
 
 def sel_dates(page, ret, dt1, dt2):
     cible = champ_date(page, ret)
-    bx_c = cible.bounding_box()
-    cible.click(force=True)
+    plage = f"{dt1.strftime('%d/%m/%Y')} → {dt2.strftime('%d/%m/%Y')}"
+    cible.evaluate("""(el, val) => {
+        el.removeAttribute('readonly');
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    }""", plage)
     page.wait_for_timeout(400)
+    if dt1.strftime("%d/%m/%Y") in (cible.input_value() or ""):
+        return
+
+    cible.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(600)
+    bx_c = cible.bounding_box()
     if bx_c:
-        page.mouse.click(bx_c["x"] + bx_c["width"] - 16, bx_c["y"] + bx_c["height"] / 2)
+        page.mouse.click(bx_c["x"] + bx_c["width"] / 2, bx_c["y"] + bx_c["height"] / 2)
         page.wait_for_timeout(600)
+
+    print("CAL_DOM:", page.evaluate("""() => {
+        const res = [];
+        document.querySelectorAll('div, table, ul').forEach(el => {
+            const r = el.getBoundingClientRect();
+            const txt = (el.innerText || '').trim();
+            if (r.width > 180 && r.height > 150 && r.top > 200 && r.top < 700 && txt.includes('2026')) {
+                res.push({tag: el.tagName, cls: el.className, top: Math.round(r.top), left: Math.round(r.left), txt: txt.slice(0, 120)});
+            }
+        });
+        return JSON.stringify(res.slice(0, 5));
+    }"""))
 
     for dtc in [dt1, dt2]:
         mois_nom = [k for k, v in MOIS.items() if v == dtc.month and len(k) >= 4][0]
@@ -219,7 +247,7 @@ def sel_dates(page, ret, dt1, dt2):
             entete_bx = None
             for h in page.locator("div:visible, span:visible, th:visible, p:visible, h2:visible, h3:visible").all():
                 bx = h.bounding_box()
-                if bx and 260 <= bx["y"] <= 560 and 15 <= bx["height"] <= 50 and bx["width"] <= 350:
+                if bx and 220 <= bx["y"] <= 650 and 12 <= bx["height"] <= 55 and bx["width"] <= 380:
                     tx = (h.inner_text() or "").strip().lower()
                     if any(m in tx for m in MOIS if len(m) >= 4) and re.search(r"20\d{2}", tx):
                         entete_bx = "OK" if (mois_nom in tx and str(dtc.year) in tx) else bx
@@ -227,9 +255,9 @@ def sel_dates(page, ret, dt1, dt2):
             if entete_bx == "OK" or not entete_bx:
                 break
             clic_ok = False
-            for btn in page.locator("button:visible, [role='button']:visible").all():
+            for btn in page.locator("button:visible, [role='button']:visible, svg:visible").all():
                 bx = btn.bounding_box()
-                if bx and abs(bx["y"] - entete_bx["y"]) <= 25 and bx["x"] > entete_bx["x"] and bx["width"] <= 60:
+                if bx and abs(bx["y"] - entete_bx["y"]) <= 30 and bx["x"] > entete_bx["x"] and bx["width"] <= 65:
                     page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
                     page.wait_for_timeout(350)
                     clic_ok = True
@@ -241,7 +269,7 @@ def sel_dates(page, ret, dt1, dt2):
         for el in page.locator(f"button:text-is('{js}'):visible, td:text-is('{js}'):visible, div:text-is('{js}'):visible, span:text-is('{js}'):visible").all():
             bx = el.bounding_box()
             cl = (el.get_attribute("class") or "").lower()
-            if bx and 310 <= bx["y"] <= 780 and 18 <= bx["width"] <= 65 and 18 <= bx["height"] <= 65:
+            if bx and 280 <= bx["y"] <= 820 and 16 <= bx["width"] <= 65 and 16 <= bx["height"] <= 65:
                 if "outside" not in cl and "disabled" not in cl and "muted" not in cl:
                     page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
                     page.wait_for_timeout(500)
@@ -360,3 +388,4 @@ with sync_playwright() as p:
                     br.close()
             requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]}, timeout=30)
             time.sleep(10)
+            
