@@ -103,7 +103,6 @@ def est_ag(nom):
     n = re.sub(r"\s+", "", nom.lower())
     return any(re.sub(r"\s+", "", ag.lower()) in n for ag in AGENCES)
 
-
 def lire_offre(page):
     zy = 880
     b = page.locator("text='Détails des résultats'").first
@@ -139,6 +138,7 @@ def lire_offre(page):
             pass
     mh = page.evaluate("() => Math.max(document.body.scrollHeight, 1400)")
     return ", ".join(comps), ag_ok, min(clip_h, mh)
+
 
 def fermer_popups(page):
     for txt in ["Tout accepter", "Accepter", "Continuer sans accepter"]:
@@ -209,24 +209,30 @@ def activer_flex(page):
 
 def sel_dates(page, ret, dt1, dt2):
     cible = champ_date(page, ret)
-    bx_c = cible.bounding_box()
-    if bx_c:
-        page.mouse.click(bx_c["x"] + bx_c["width"] / 2, bx_c["y"] + bx_c["height"] / 2)
-    else:
-        cible.click(force=True)
-    page.wait_for_timeout(700)
+    parent = cible.locator("..")
+    parent.click(force=True)
+    page.wait_for_timeout(400)
+    ico = parent.locator("svg, button, span").last
+    if ico.count() > 0:
+        ico.click(force=True)
+        page.wait_for_timeout(500)
 
     if not ret:
-        print("CAL_INFO:", page.evaluate("""() => {
-            const out = [];
-            document.querySelectorAll('*').forEach(el => {
-                const s = window.getComputedStyle(el);
-                const r = el.getBoundingClientRect();
-                if (s.display !== 'none' && s.visibility !== 'hidden' && (s.position === 'absolute' || s.position === 'fixed') && r.width > 200 && r.height > 150) {
-                    out.push({tag: el.tagName, cls: String(el.className).slice(0,80), top: Math.round(r.top), left: Math.round(r.left), txt: (el.innerText||'').slice(0,100)});
-                }
+        print("INPUT_DOM:", cible.evaluate("""el => {
+            const p = el.parentElement;
+            return JSON.stringify({
+                ro: el.readOnly, cls: el.className,
+                html: p ? p.outerHTML.slice(0, 450) : el.outerHTML.slice(0, 450)
             });
-            return JSON.stringify(out.slice(0, 6));
+        }"""))
+        print("CAL_AFTER:", page.evaluate("""() => {
+            return JSON.stringify(Array.from(document.querySelectorAll('div, table'))
+                .filter(el => {
+                    const r = el.getBoundingClientRect();
+                    return r.width > 200 && r.height > 150 && r.top > 250 && (el.innerText || '').includes('2026');
+                })
+                .map(el => ({cls: String(el.className).slice(0,60), top: Math.round(el.getBoundingClientRect().top), txt: (el.innerText||'').slice(0,80)}))
+                .slice(0, 4));
         }"""))
 
     for dtc in [dt1, dt2]:
@@ -251,7 +257,6 @@ def sel_dates(page, ret, dt1, dt2):
                 el.click(force=True)
                 page.wait_for_timeout(400)
                 break
-
 
 with sync_playwright() as p:
     cc = {"code", "aeroport", "ville", "depart", "destination"}
