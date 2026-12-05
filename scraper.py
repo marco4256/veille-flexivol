@@ -370,37 +370,4 @@ with sync_playwright() as p:
             m_dep = re.search(r"\[([A-Z]{3})\]", dep)
             c_dep = m_dep.group(1) if m_dep else re.sub(r"\W", "", dep)[:6]
             m_arr = re.search(r"\[([A-Z]{3})\]", arr)
-            c_arr = m_arr.group(1) if m_arr else re.sub(r"\W", "", arr)[:6]
-
-            ville_dep = dep.split(",")[0].strip()
-            ville_arr = arr.split(",")[0].strip()
-
-            d_iso = dt_a_deb.strftime("%Y-%m-%d")
-            png = os.path.join(rep, f"{date_jour}_{c_dep}_{c_arr}_aller-{d_iso}.png")
-
-            dt_a_fin = dt_a_deb + timedelta(days=3)
-            dt_r_fin = dt_r_deb + timedelta(days=3)
-            d1 = f"{dt_a_deb.strftime('%d/%m/%Y')} au {dt_a_fin.strftime('%d/%m/%Y')}"
-            d2 = f"{dt_r_deb.strftime('%d/%m/%Y')} au {dt_r_fin.strftime('%d/%m/%Y')}"
-            info_dates = f"{d1} / {d2}"
-
-            prix_min, d_a_ret, d_r_ret = "Non trouvé", "", ""
-            comp_ret, ag_ret = "", ""
-
-            for tentative in range(4):
-                browser, context, page = creer_session(p)
-                try:
-                    url = "https://www.flexivol.fr/"
-                    page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                    page.wait_for_timeout(2500)
-                    fermer_popups(page)
-
-                    onglet_ar = page.locator("text='Aller-retour'").first
-                    if onglet_ar.count() > 0 and onglet_ar.is_visible():
-                        onglet_ar.click(force=True)
-                        page.wait_for_timeout(400)
-
-                    remplir_aeroport(page, False, c_dep, ville_dep)
-                    fermer_popups(page)
-                    remplir_aeroport(page, True, c_arr, ville_arr)
-                    fermer_popups(page)
+            c_arr = m_arr.group(1) if m_arr else re.sub(r"\W", "",
