@@ -206,34 +206,50 @@ def activer_flex(page):
 
 def sel_dates(page, ret, dt1, dt2):
     cible = champ_date(page, ret)
-    cible.click(force=True)
-    page.wait_for_timeout(700)
-    s_cal = "[class*='datepicker']:visible, [class*='calendar']:visible, [role='dialog']:visible"
-    s_next = "[class*='next']:visible, button[aria-label*='suivant' i]:visible, button[aria-label*='next' i]:visible, button:has-text('›'):visible, button:has-text('>'):visible"
+    bx_c = cible.bounding_box()
+    if bx_c:
+        page.mouse.click(bx_c["x"] + bx_c["width"] / 2, bx_c["y"] + bx_c["height"] / 2)
+    else:
+        cible.click(force=True)
+    page.wait_for_timeout(800)
+
     for dtc in [dt1, dt2]:
+        mois_nom = [k for k, v in MOIS.items() if v == dtc.month and len(k) >= 4][0]
         for _ in range(24):
-            cal = page.locator(s_cal).first
-            ht = (cal.inner_text() if cal.count() > 0 else "").lower()
-            mn = next((v for k, v in MOIS.items() if k in ht), 0)
-            ma = re.search(r"(20\d{2})", ht)
-            if mn == dtc.month and (int(ma.group(1)) if ma else 0) == dtc.year:
+            trouve = False
+            for h in page.locator("div:visible, span:visible, th:visible, p:visible, h2:visible, h3:visible").all():
+                bx = h.bounding_box()
+                if bx and 280 <= bx["y"] <= 550 and 15 <= bx["height"] <= 50 and bx["width"] <= 350:
+                    tx = (h.inner_text() or "").strip().lower()
+                    if mois_nom in tx and str(dtc.year) in tx:
+                        trouve = True
+                        break
+            if trouve:
                 break
-            bn = page.locator(s_next).last
-            if bn.count() > 0:
-                bn.click(force=True)
-                page.wait_for_timeout(300)
-            else:
+            clic_ok = False
+            for btn in page.locator("button:visible, [role='button']:visible, span:visible").all():
+                bx = btn.bounding_box()
+                if bx and 280 <= bx["y"] <= 550 and 15 <= bx["width"] <= 55 and 15 <= bx["height"] <= 55:
+                    tx = (btn.inner_text() or "").strip()
+                    ar = (btn.get_attribute("aria-label") or "").lower()
+                    cl = (btn.get_attribute("class") or "").lower()
+                    if tx in ("›", ">", "»", "→") or "next" in ar or "suiv" in ar or "next" in cl:
+                        page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
+                        page.wait_for_timeout(350)
+                        clic_ok = True
+                        break
+            if not clic_ok:
                 break
-        cal = page.locator(s_cal).first
-        scope = cal if cal.count() > 0 else page
+
         js = str(dtc.day)
-        for el in scope.locator(f"[class*='day']:text-is('{js}'):visible, button:text-is('{js}'):visible, td:text-is('{js}'):visible, div:text-is('{js}'):visible").all():
+        for el in page.locator(f"button:text-is('{js}'):visible, td:text-is('{js}'):visible, div:text-is('{js}'):visible, span:text-is('{js}'):visible").all():
             bx = el.bounding_box()
-            cls = (el.get_attribute("class") or "").lower()
-            if bx and bx["y"] > 220 and 16 <= bx["width"] <= 65 and 16 <= bx["height"] <= 65 and "outside" not in cls and "disabled" not in cls:
-                el.click(force=True)
-                page.wait_for_timeout(450)
-                break
+            cl = (el.get_attribute("class") or "").lower()
+            if bx and 320 <= bx["y"] <= 750 and 20 <= bx["width"] <= 60 and 20 <= bx["height"] <= 60:
+                if "outside" not in cl and "disabled" not in cl and "muted" not in cl:
+                    page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
+                    page.wait_for_timeout(500)
+                    break
 
 
 with sync_playwright() as p:
@@ -288,6 +304,9 @@ with sync_playwright() as p:
                         if tent < 3:
                             time.sleep(3)
                             continue
+                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 900})
+                        px_min = "Erreur calendrier"
+                        break
                     hs = page.locator(".ui-slider-handle:visible")
                     if hs.count() >= 2:
                         hs.nth(0).click(force=True)
