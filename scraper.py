@@ -25,6 +25,33 @@ MOIS_FR = {
     "novembre": 11, "décembre": 12, "decembre": 12
 }
 
+AGENCES = [
+    "Opodo", "Expedia", "eDreams", "Go Voyages", "Lastminute",
+    "Bourse des Vols", "Kiwi", "Mytrip", "Gotogate", "Trip.com",
+    "Travelgenio", "Bravofly", "Kayak", "BudgetAir", "Vayama",
+    "Flightnetwork", "Ulysse", "MisterFly", "Promovacances",
+    "Carrefour Voyages", "Booking.com", "Skyscanner"
+]
+
+IATA = {
+    "AF": "Air France", "KL": "KLM", "LH": "Lufthansa",
+    "BA": "British Airways", "IB": "Iberia", "TP": "TAP Air Portugal",
+    "TK": "Turkish Airlines", "EK": "Emirates", "QR": "Qatar Airways",
+    "LX": "SWISS", "OS": "Austrian Airlines", "SN": "Brussels Airlines",
+    "AZ": "ITA Airways", "UX": "Air Europa", "VY": "Vueling",
+    "U2": "easyJet", "FR": "Ryanair", "TO": "Transavia",
+    "AV": "Avianca", "LA": "LATAM", "CM": "Copa Airlines",
+    "AM": "Aeromexico", "AC": "Air Canada", "DL": "Delta Air Lines",
+    "UA": "United Airlines", "AA": "American Airlines", "NH": "ANA",
+    "JL": "Japan Airlines", "KE": "Korean Air", "OZ": "Asiana Airlines",
+    "CX": "Cathay Pacific", "SQ": "Singapore Airlines",
+    "EY": "Etihad Airways", "AY": "Finnair", "SK": "SAS",
+    "LO": "LOT", "EI": "Aer Lingus", "FI": "Icelandair",
+    "CA": "Air China", "MU": "China Eastern", "CZ": "China Southern",
+    "BR": "EVA Air", "CI": "China Airlines", "ET": "Ethiopian Airlines",
+    "AT": "Royal Air Maroc", "TU": "Tunisair"
+}
+
 
 def parser_date(valeur):
     s = str(valeur or "").strip()[:10]
@@ -36,180 +63,194 @@ def parser_date(valeur):
     return None
 
 
-JS_BEST_CELL = "\n".join([
-    "([anneeAller, anneeRetour]) => {",
-    "  const table = document.querySelector('table');",
-    "  if (!table) return null;",
-    "  const rows = Array.from(table.querySelectorAll('tr'));",
-    "  let colHeaders = [];",
-    "  let headerRowIndex = -1;",
-    "  const rxDate = /^\\d{2}\\/\\d{2}$/;",
-    "  rows.forEach((tr, rIdx) => {",
-    "    const cells = Array.from(tr.querySelectorAll('th, td'));",
-    "    const txts = cells.map(c => c.innerText.trim());",
-    "    const nb = txts.filter(t => rxDate.test(t)).length;",
-    "    if (headerRowIndex === -1 && nb >= 2) {",
-    "      colHeaders = txts;",
-    "      headerRowIndex = rIdx;",
-    "    }",
-    "  });",
-    "  let best = null;",
-    "  rows.forEach((tr, rIdx) => {",
-    "    if (rIdx <= headerRowIndex) return;",
-    "    const cells = Array.from(tr.querySelectorAll('th, td'));",
-    "    let dateRetourCell = '';",
-    "    let offsetCol = 0;",
-    "    for (let c = 0; c < cells.length; c++) {",
-    "      const txt = cells[c].innerText.trim();",
-    "      if (rxDate.test(txt)) {",
-    "        dateRetourCell = txt;",
-    "        offsetCol = (c === 1 && colHeaders[0] === '') ? -1 : 0;",
-    "        break;",
-    "      }",
-    "    }",
-    "    cells.forEach((cell, cIdx) => {",
-    "      const txt = cell.innerText.trim();",
-    "      if (!txt.includes('€')) return;",
-    "      const chiffres = txt.split(',')[0].replace(/\\D/g, '');",
-    "      if (!chiffres) return;",
-    "      const prix = parseInt(chiffres, 10);",
-    "      if (prix <= 20) return;",
-    "      const dAller = (colHeaders[cIdx + offsetCol] || '').trim();",
-    "      if (!best || prix < best.prix) {",
-    "        const okA = rxDate.test(dAller);",
-    "        const okR = rxDate.test(dateRetourCell);",
-    "        best = {",
-    "          prix: prix,",
-    "          rowIndex: rIdx,",
-    "          cellIndex: cIdx,",
-    "          dateAller: okA ? dAller + '/' + anneeAller : '',",
-    "          dateRetour: okR ? dateRetourCell + '/' + anneeRetour : ''",
-    "        };",
-    "      }",
-    "    });",
-    "  });",
-    "  return best;",
-    "}"
-])
+def analyser_grille(page, annee_a, annee_r):
+    rows = page.locator("table tr")
+    nb_rows = rows.count()
+    col_headers = []
+    header_idx = -1
 
-JS_EXTRACT_OFFER = "\n".join([
-    "() => {",
-    "  let agence = '';",
-    "  let compagnie = '';",
-    "  let zoneDepartY = 880;",
-    "  const allEls = Array.from(document.querySelectorAll('div,h2,h3,p,span,button'));",
-    "  const bDet = allEls.find(e => (e.innerText || '').trim() === 'Détails des résultats');",
-    "  if (bDet) {",
-    "    zoneDepartY = Math.ceil(bDet.getBoundingClientRect().bottom + window.scrollY);",
-    "  } else {",
-    "    const tbl = document.querySelector('table');",
-    "    if (tbl) zoneDepartY = Math.ceil(tbl.getBoundingClientRect().bottom + window.scrollY + 50);",
-    "  }",
-    "  let clipHeight = zoneDepartY + 450;",
-    "  const pEls = Array.from(document.querySelectorAll('div,span,p,strong,b,a,button'));",
-    "  const prixSous = pEls.filter(el => {",
-    "    const r = el.getBoundingClientRect();",
-    "    const y = r.top + window.scrollY;",
-    "    const txt = (el.innerText || '').trim();",
-    "    return y > zoneDepartY && r.height > 8 && r.height < 100 && /\\d.*€/.test(txt) && txt.length < 30;",
-    "  });",
-    "  let carte = null;",
-    "  if (prixSous.length > 0) {",
-    "    let parent = prixSous[0].parentElement;",
-    "    for (let i = 0; i < 10 && parent; i++) {",
-    "      const r = parent.getBoundingClientRect();",
-    "      const txt = parent.innerText || '';",
-    "      if (r.height >= 100 && r.height <= 650 && r.width >= 500 && /\\d{2}:\\d{2}/.test(txt)) {",
-    "        carte = parent;",
-    "        break;",
-    "      }",
-    "      parent = parent.parentElement;",
-    "    }",
-    "  }",
-    "  if (!carte) {",
-    "    const divs = Array.from(document.querySelectorAll('div,section,article'));",
-    "    const blocs = divs.filter(el => {",
-    "      const r = el.getBoundingClientRect();",
-    "      const y = r.top + window.scrollY;",
-    "      const txt = el.innerText || '';",
-    "      return y > zoneDepartY && r.height >= 100 && r.height <= 650 && r.width >= 500 && /\\d{2}:\\d{2}/.test(txt) && txt.includes('€');",
-    "    });",
-    "    if (blocs.length > 0) carte = blocs[blocs.length - 1];",
-    "  }",
-    "  if (carte) {",
-    "    clipHeight = Math.ceil(carte.getBoundingClientRect().bottom + window.scrollY + 25);",
-    "    const texteCarte = carte.innerText || '';",
-    "    const imgs = Array.from(carte.querySelectorAll('img'));",
-    "    const imgIndices = imgs.map(im => {",
-    "      const rawAlt = (im.alt || im.title || '').trim();",
-    "      const part = (im.src || '').split('/').pop().split('?')[0];",
-    "      const srcFile = part.replace(/\\.[a-z0-9]+$/i, '');",
-    "      return { alt: rawAlt, file: srcFile };",
-    "    });",
-    "    const agencesMap = [",
-    "      ['Opodo', /opodo/i], ['Expedia', /expedia/i], ['eDreams', /edreams/i],",
-    "      ['Go Voyages', /go\\s?voyages/i], ['Lastminute', /lastminute/i],",
-    "      ['Bourse des Vols', /bdv|bourse/i], ['Kiwi.com', /kiwi/i],",
-    "      ['Mytrip', /mytrip/i], ['Gotogate', /gotogate/i],",
-    "      ['Trip.com', /trip\\.com|tripcom|ctrip/i], ['Travelgenio', /travelgenio/i],",
-    "      ['Bravofly', /bravofly/i], ['Kayak', /kayak/i],",
-    "      ['BudgetAir', /budgetair/i], ['Vayama', /vayama/i],",
-    "      ['Flightnetwork', /flightnetwork/i], ['Ulysse', /ulysse/i],",
-    "      ['MisterFly', /misterfly/i], ['Promovacances', /promovacances/i],",
-    "      ['Carrefour Voyages', /carrefour/i], ['Booking.com', /booking/i],",
-    "      ['Skyscanner', /skyscanner/i], ['Air France', /airfrance|air-france/i],",
-    "      ['Lufthansa', /lufthansa/i], ['KLM', /klm/i],",
-    "      ['Iberia', /iberia/i], ['TAP Air Portugal', /flytap|tap/i]",
-    "    ];",
-    "    for (const [nomAg, rx] of agencesMap) {",
-    "      const okTxt = rx.test(texteCarte);",
-    "      const okImg = imgIndices.some(x => rx.test(x.alt) || rx.test(x.file));",
-    "      if (okTxt || okImg) { agence = nomAg; break; }",
-    "    }",
-    "    const rxIgnore = /logo|icon|flèche|arrow|avion|plane|bagage/i;",
-    "    if (!agence) {",
-    "      const fVal = imgIndices.find(x => x.alt && x.alt.length > 1 && x.alt.length < 40 && !rxIgnore.test(x.alt));",
-    "      if (fVal) agence = fVal.alt;",
-    "    }",
-    "    const iataMap = {",
-    "      'AF': 'Air France', 'KL': 'KLM', 'LH': 'Lufthansa', 'BA': 'British Airways',",
-    "      'IB': 'Iberia', 'TP': 'TAP Air Portugal', 'TK': 'Turkish Airlines',",
-    "      'EK': 'Emirates', 'QR': 'Qatar Airways', 'LX': 'SWISS',",
-    "      'OS': 'Austrian Airlines', 'SN': 'Brussels Airlines', 'AZ': 'ITA Airways',",
-    "      'UX': 'Air Europa', 'VY': 'Vueling', 'U2': 'easyJet', 'FR': 'Ryanair',",
-    "      'TO': 'Transavia', 'AV': 'Avianca', 'LA': 'LATAM', 'CM': 'Copa Airlines',",
-    "      'AM': 'Aeromexico', 'AC': 'Air Canada', 'DL': 'Delta Air Lines',",
-    "      'UA': 'United Airlines', 'AA': 'American Airlines', 'NH': 'ANA',",
-    "      'JL': 'Japan Airlines', 'KE': 'Korean Air', 'OZ': 'Asiana Airlines',",
-    "      'CX': 'Cathay Pacific', 'SQ': 'Singapore Airlines', 'EY': 'Etihad Airways',",
-    "      'AY': 'Finnair', 'SK': 'SAS', 'LO': 'LOT', 'EI': 'Aer Lingus',",
-    "      'FI': 'Icelandair', 'CA': 'Air China', 'MU': 'China Eastern',",
-    "      'CZ': 'China Southern', 'BR': 'EVA Air', 'CI': 'China Airlines',",
-    "      'ET': 'Ethiopian Airlines', 'AT': 'Royal Air Maroc', 'TU': 'Tunisair'",
-    "    };",
-    "    const compagnies = [];",
-    "    const rxCode = /(?:^|[_-])([A-Z0-9]{2})(?:$|[_-])/;",
-    "    for (const item of imgIndices) {",
-    "      if (item.alt && item.alt.length > 1 && item.alt.length < 45 && !rxIgnore.test(item.alt)) {",
-    "        if (!agence || !item.alt.toLowerCase().includes(agence.toLowerCase())) {",
-    "          if (!compagnies.includes(item.alt)) compagnies.push(item.alt);",
-    "        }",
-    "      }",
-    "      const m = item.file.toUpperCase().match(rxCode);",
-    "      if (m && iataMap[m[1]]) {",
-    "        const nomC = iataMap[m[1]];",
-    "        if (!compagnies.includes(nomC)) compagnies.push(nomC);",
-    "      }",
-    "    }",
-    "    if (compagnies.length === 0) {",
-    "      const rxComp = /(Airlines|Airways|Air |Lufthansa|KLM|British|Emirates|Qatar|Turkish|Swiss|Iberia|ITA|ANA|JAL|Japan|Korean|Cathay|Singapore|Etihad|Delta|United|American|Finnair|SAS|TAP|LOT|Austrian|Brussels|Vueling|easyJet|Ryanair|Transavia|Avianca|LATAM|Copa|Aeromexico|Aer Lingus|Icelandair|Air Canada|Air China|China Eastern|China Southern|EVA Air|Asiana)/i;",
-    "      const lignes = texteCarte.split('\\n').map(l => l.trim()).filter(Boolean);",
-    "      for (const l of lignes) {",
-    "        if (agence && l.toLowerCase() === agence.toLowerCase()) continue;",
-    "        if (rxComp.test(l) && l.length < 45 && !compagnies.includes(l)) {",
-    "          compagnies.push(l);",
-    "        }",
-    "      }",
-    "    }",
-    "    compagnie = compagnies.join(' / ');",
-    "  }",
+    for r in range(nb_rows):
+        txts = [c.inner_text().strip() for c in rows.nth(r).locator("th, td").all()]
+        dates = [t for t in txts if re.match(r"^\d{2}/\d{2}$", t)]
+        if header_idx == -1 and len(dates) >= 2:
+            col_headers = txts
+            header_idx = r
+            break
+
+    best = None
+    for r in range(header_idx + 1, nb_rows):
+        cells = rows.nth(r).locator("th, td").all()
+        date_ret = ""
+        offset = 0
+        for c, cell in enumerate(cells):
+            t = cell.inner_text().strip()
+            if re.match(r"^\d{2}/\d{2}$", t):
+                date_ret = t
+                offset = -1 if (c == 1 and col_headers and col_headers[0] == "") else 0
+                break
+
+        for c, cell in enumerate(cells):
+            t = cell.inner_text().strip()
+            if "€" not in t:
+                continue
+            digits = re.sub(r"\D", "", t.split(",")[0])
+            if not digits:
+                continue
+            prix = int(digits)
+            if prix <= 20:
+                continue
+            idx_h = c + offset
+            d_all = col_headers[idx_h].strip() if 0 <= idx_h < len(col_headers) else ""
+            if best is None or prix < best["prix"]:
+                best = {
+                    "prix": prix,
+                    "row": r,
+                    "col": c,
+                    "date_a": f"{d_all}/{annee_a}" if re.match(r"^\d{2}/\d{2}$", d_all) else "",
+                    "date_r": f"{date_ret}/{annee_r}" if re.match(r"^\d{2}/\d{2}$", date_ret) else ""
+                }
+    return best
+
+
+def extraire_offre(page):
+    zone_y = 880
+    bandeau = page.locator("text='Détails des résultats'").first
+    if bandeau.count() > 0:
+        box = bandeau.bounding_box()
+        if box:
+            zone_y = int(box["y"] + box["height"])
+
+    clip_h = zone_y + 450
+    agence = ""
+    compagnies = []
+
+    cartes = page.locator("div, section, article").all()
+    carte_trouvee = None
+    for el in cartes:
+        try:
+            box = el.bounding_box()
+            if not box or box["y"] < zone_y:
+                continue
+            if 100 <= box["height"] <= 650 and box["width"] >= 500:
+                txt = el.inner_text()
+                if "€" in txt and re.search(r"\d{2}:\d{2}", txt):
+                    carte_trouvee = el
+                    clip_h = int(box["y"] + box["height"] + 25)
+                    break
+        except Exception:
+            continue
+
+    if carte_trouvee:
+        texte = carte_trouvee.inner_text()
+        imgs = carte_trouvee.locator("img").all()
+        infos_img = []
+        for im in imgs:
+            alt = (im.get_attribute("alt") or im.get_attribute("title") or "").strip()
+            src = (im.get_attribute("src") or "").split("/")[-1].split("?")[0]
+            infos_img.append((alt, src))
+
+        for ag in AGENCES:
+            if re.search(ag, texte, re.I) or any(re.search(ag, a + src, re.I) for a, src in infos_img):
+                agence = ag
+                break
+
+        for alt, src in infos_img:
+            if alt and 1 < len(alt) < 40 and not re.search(r"logo|icon|flèche|arrow|avion|plane|bagage", alt, re.I):
+                if not agence or agence.lower() not in alt.lower():
+                    if alt not in compagnies:
+                        compagnies.append(alt)
+            m = re.search(r"(?:^|[_-])([A-Z0-9]{2})(?:\.|[_-])", src.upper())
+            if m and m.group(1) in IATA:
+                nom_c = IATA[m.group(1)]
+                if nom_c not in compagnies:
+                    compagnies.append(nom_c)
+
+    max_h = page.evaluate("() => Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
+    return ", ".join(compagnies), agence, min(clip_h, max_h)
+
+
+def creer_session(p):
+    browser = p.chromium.launch(headless=True)
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+    context = browser.new_context(viewport={"width": 1280, "height": 1400}, user_agent=ua)
+    return browser, context, context.new_page()
+
+
+def fermer_cookies(page):
+    for txt in ["Tout accepter", "Accepter", "Accepter & Fermer", "Continuer sans accepter"]:
+        btn = page.get_by_role("button", name=txt, exact=False)
+        if btn.count() > 0 and btn.first.is_visible():
+            btn.first.click(force=True)
+            page.wait_for_timeout(600)
+            break
+
+
+def selectionner_plage_calendrier(page, index_champ, dt_debut, dt_fin):
+    champ = page.locator("input[placeholder*='→'], input[value*='→']").nth(index_champ)
+    if champ.count() == 0:
+        champ = page.locator("input:visible").nth(2 + index_champ)
+    champ.click(force=True)
+    page.wait_for_selector(".ui-datepicker-calendar:visible", timeout=10000)
+
+    for dt_cible in [dt_debut, dt_fin]:
+        for _ in range(24):
+            mois_txt = page.locator(".ui-datepicker-month:visible").first.inner_text().strip().lower()
+            annee_txt = page.locator(".ui-datepicker-year:visible").first.inner_text().strip()
+            mois_num = MOIS_FR.get(mois_txt, 0)
+            annee_num = int(re.sub(r"\D", "", annee_txt) or "0")
+
+            if mois_num == dt_cible.month and annee_num == dt_cible.year:
+                break
+            if (annee_num, mois_num) < (dt_cible.year, dt_cible.month):
+                page.locator(".ui-datepicker-next:visible").first.click(force=True)
+            else:
+                page.locator(".ui-datepicker-prev:visible").first.click(force=True)
+            page.wait_for_timeout(250)
+
+        sel = f".ui-datepicker-calendar:visible td[data-month='{dt_cible.month - 1}'][data-year='{dt_cible.year}'] a:text-is('{dt_cible.day}')"
+        jour = page.locator(sel)
+        if jour.count() == 0:
+            jour = page.locator(f".ui-datepicker-calendar:visible td a:text-is('{dt_cible.day}')")
+        jour.first.click(force=True)
+        page.wait_for_timeout(400)
+
+
+with sync_playwright() as p:
+    derniere_a, derniere_r = "", ""
+    for row in destinations:
+        da = str(row.get("Date_Aller", ""))[:10].strip()
+        dr = str(row.get("Date_Retour", ""))[:10].strip()
+        if da and dr:
+            derniere_a, derniere_r = da, dr
+            break
+
+    for dep_row in departs:
+        dep = str(dep_row.get("Code", "")).strip()
+        if not dep:
+            continue
+        cur_a, cur_r = derniere_a, derniere_r
+
+        for dest_row in destinations:
+            arr = str(dest_row.get("Code", "")).strip()
+            if not arr:
+                continue
+            if str(dest_row.get("Date_Aller", ""))[:10].strip():
+                cur_a = str(dest_row.get("Date_Aller", ""))[:10].strip()
+            if str(dest_row.get("Date_Retour", ""))[:10].strip():
+                cur_r = str(dest_row.get("Date_Retour", ""))[:10].strip()
+
+            dt_a_deb = parser_date(cur_a)
+            dt_r_deb = parser_date(cur_r)
+            if not dt_a_deb or not dt_r_deb:
+                continue
+
+            m_dep = re.search(r"\[([A-Z]{3})\]", dep)
+            code_dep = m_dep.group(1) if m_dep else re.sub(r"[^A-Za-z0-9]", "", dep)[:6]
+            m_arr = re.search(r"\[([A-Z]{3})\]", arr)
+            code_arr = m_arr.group(1) if m_arr else re.sub(r"[^A-Za-z0-9]", "", arr)[:6]
+
+            saisie_dep = f"{dep.split(',')[0].strip()} {code_dep}" if m_dep else dep
+            saisie_arr = f"{arr.split(',')[0].strip()} {code_arr}" if m_arr else arr
+
+            nom_png = f"{date_jour}_{code_dep}_{code_arr}_aller-{dt_a_deb.strftime('%Y-%m-%d')}.png"
+            chemin_capture = os.path.join(dossier_captures, nom_png)
