@@ -207,37 +207,33 @@ def activer_flex(page):
 def sel_dates(page, ret, dt1, dt2):
     cible = champ_date(page, ret)
     bx_c = cible.bounding_box()
+    cible.click(force=True)
+    page.wait_for_timeout(400)
     if bx_c:
-        page.mouse.click(bx_c["x"] + bx_c["width"] / 2, bx_c["y"] + bx_c["height"] / 2)
-    else:
-        cible.click(force=True)
-    page.wait_for_timeout(800)
+        page.mouse.click(bx_c["x"] + bx_c["width"] - 16, bx_c["y"] + bx_c["height"] / 2)
+        page.wait_for_timeout(600)
 
     for dtc in [dt1, dt2]:
         mois_nom = [k for k, v in MOIS.items() if v == dtc.month and len(k) >= 4][0]
         for _ in range(24):
-            trouve = False
+            entete_bx = None
             for h in page.locator("div:visible, span:visible, th:visible, p:visible, h2:visible, h3:visible").all():
                 bx = h.bounding_box()
-                if bx and 280 <= bx["y"] <= 550 and 15 <= bx["height"] <= 50 and bx["width"] <= 350:
+                if bx and 260 <= bx["y"] <= 560 and 15 <= bx["height"] <= 50 and bx["width"] <= 350:
                     tx = (h.inner_text() or "").strip().lower()
-                    if mois_nom in tx and str(dtc.year) in tx:
-                        trouve = True
+                    if any(m in tx for m in MOIS if len(m) >= 4) and re.search(r"20\d{2}", tx):
+                        entete_bx = "OK" if (mois_nom in tx and str(dtc.year) in tx) else bx
                         break
-            if trouve:
+            if entete_bx == "OK" or not entete_bx:
                 break
             clic_ok = False
-            for btn in page.locator("button:visible, [role='button']:visible, span:visible").all():
+            for btn in page.locator("button:visible, [role='button']:visible").all():
                 bx = btn.bounding_box()
-                if bx and 280 <= bx["y"] <= 550 and 15 <= bx["width"] <= 55 and 15 <= bx["height"] <= 55:
-                    tx = (btn.inner_text() or "").strip()
-                    ar = (btn.get_attribute("aria-label") or "").lower()
-                    cl = (btn.get_attribute("class") or "").lower()
-                    if tx in ("›", ">", "»", "→") or "next" in ar or "suiv" in ar or "next" in cl:
-                        page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
-                        page.wait_for_timeout(350)
-                        clic_ok = True
-                        break
+                if bx and abs(bx["y"] - entete_bx["y"]) <= 25 and bx["x"] > entete_bx["x"] and bx["width"] <= 60:
+                    page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
+                    page.wait_for_timeout(350)
+                    clic_ok = True
+                    break
             if not clic_ok:
                 break
 
@@ -245,7 +241,7 @@ def sel_dates(page, ret, dt1, dt2):
         for el in page.locator(f"button:text-is('{js}'):visible, td:text-is('{js}'):visible, div:text-is('{js}'):visible, span:text-is('{js}'):visible").all():
             bx = el.bounding_box()
             cl = (el.get_attribute("class") or "").lower()
-            if bx and 320 <= bx["y"] <= 750 and 20 <= bx["width"] <= 60 and 20 <= bx["height"] <= 60:
+            if bx and 310 <= bx["y"] <= 780 and 18 <= bx["width"] <= 65 and 18 <= bx["height"] <= 65:
                 if "outside" not in cl and "disabled" not in cl and "muted" not in cl:
                     page.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)
                     page.wait_for_timeout(500)
@@ -255,111 +251,4 @@ def sel_dates(page, ret, dt1, dt2):
 with sync_playwright() as p:
     cc = {"code", "aeroport", "ville", "depart", "destination"}
     cda = {"datealler", "aller", "datedepart", "debut"}
-    cdr = {"dateretour", "retour", "fin"}
-    def_a, def_r = next(((get_val(r, cda), get_val(r, cdr)) for r in destinations if get_val(r, cda) and get_val(r, cdr)), ("", ""))
-
-    for d_row in departs:
-        dep = get_val(d_row, cc)
-        if not dep:
-            continue
-        cur_a, cur_r = def_a, def_r
-        for a_row in destinations:
-            arr = get_val(a_row, cc)
-            if not arr:
-                continue
-            cur_a, cur_r = get_val(a_row, cda) or cur_a, get_val(a_row, cdr) or cur_r
-            dt_a, dt_r = parse_dt(cur_a), parse_dt(cur_r)
-            if not dt_a or not dt_r:
-                continue
-            cd = (re.search(r"\[([A-Z]{3})\]", dep) or [None, dep[:3].upper()])[1]
-            ca = (re.search(r"\[([A-Z]{3})\]", arr) or [None, arr[:3].upper()])[1]
-            png = os.path.join(rep, f"{date_jour}_{cd}_{ca}_aller-{dt_a.strftime('%Y-%m-%d')}.png")
-            dt_af, dt_rf = dt_a + timedelta(days=3), dt_r + timedelta(days=3)
-            info_d = f"{dt_a.strftime('%d/%m/%Y')} au {dt_af.strftime('%d/%m/%Y')} / {dt_r.strftime('%d/%m/%Y')} au {dt_rf.strftime('%d/%m/%Y')}"
-            px_min, da_ret, dr_ret, comp_ret, ag_ret = "Non trouvé", "", "", "", ""
-
-            for tent in range(4):
-                br = p.chromium.launch(headless=True)
-                ctx = br.new_context(viewport={"width": 1280, "height": 1400}, user_agent="Mozilla/5.0 Chrome/131.0.0.0")
-                page = ctx.new_page()
-                try:
-                    page.goto("https://www.flexivol.fr/", wait_until="domcontentloaded", timeout=60000)
-                    page.wait_for_timeout(2500)
-                    fermer_popups(page)
-                    ar = page.locator("text='Aller-retour'").first
-                    if ar.count() > 0 and ar.is_visible():
-                        ar.click(force=True)
-                    remplir_aero(page, False, cd, dep.split(",")[0].strip())
-                    fermer_popups(page)
-                    remplir_aero(page, True, ca, arr.split(",")[0].strip())
-                    fermer_popups(page)
-                    if f"[{cd}]" not in (champ_aero(page, False).input_value() or "") or f"[{ca}]" not in (champ_aero(page, True).input_value() or ""):
-                        if tent < 3:
-                            time.sleep(4)
-                            continue
-                    activer_flex(page)
-                    sel_dates(page, False, dt_a, dt_af)
-                    sel_dates(page, True, dt_r, dt_rf)
-                    if dt_a.strftime("%d/%m/%Y") not in (champ_date(page, False).input_value() or ""):
-                        if tent < 3:
-                            time.sleep(3)
-                            continue
-                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 900})
-                        px_min = "Erreur calendrier"
-                        break
-                    hs = page.locator(".ui-slider-handle:visible")
-                    if hs.count() >= 2:
-                        hs.nth(0).click(force=True)
-                        for _ in range(15):
-                            page.keyboard.press("ArrowLeft")
-                        hs.nth(1).click(force=True)
-                        for _ in range(30):
-                            page.keyboard.press("ArrowRight")
-                    nb_p = len(ctx.pages)
-                    page.locator("button:has-text('Comparer les prix'):visible, button:has-text('Comparer'):visible").first.click(force=True)
-                    page.wait_for_timeout(4000)
-                    if len(ctx.pages) > nb_p:
-                        page = ctx.pages[-1]
-                        page.wait_for_load_state("domcontentloaded", timeout=30000)
-                    if "Insufficient Storage" in page.content():
-                        if tent < 3:
-                            time.sleep(15 * (tent + 1))
-                            continue
-                        px_min = "Erreur serveur Flexivol (507 Storage)"
-                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1400})
-                        break
-                    page.wait_for_selector("table td", timeout=60000)
-                    page.wait_for_timeout(15000)
-                    best = lire_grille(page, str(dt_a.year), str(dt_r.year))
-                    h_clip = 1350
-                    if best:
-                        px_min, da_ret, dr_ret = f"{best['prix']} €", best["da"], best["dr"]
-                        cel = page.locator("table tr").nth(best["row"]).locator("th,td").nth(best["col"])
-                        cel.scroll_into_view_if_needed()
-                        cel.click(force=True)
-                        page.wait_for_timeout(5000)
-                        bd = page.locator("text='Détails des résultats'").first
-                        if bd.count() > 0:
-                            bd.scroll_into_view_if_needed()
-                        page.evaluate("window.scrollTo(0, 1000)")
-                        page.wait_for_timeout(1000)
-                        page.evaluate("window.scrollTo(0, 0)")
-                        page.wait_for_timeout(1000)
-                        comp_ret, ag_ret, h_clip = lire_offre(page)
-                    page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": h_clip}, animations="disabled")
-                    break
-                except Exception as e:
-                    if tent < 3:
-                        time.sleep(10)
-                        continue
-                    try:
-                        page.screenshot(path=png, clip={"x": 0, "y": 0, "width": 1280, "height": 1350})
-                    except Exception:
-                        pass
-                    px_min = f"Erreur: {str(e)[:45]}"
-                    break
-                finally:
-                    ctx.close()
-                    br.close()
-            requests.post(WEBHOOK_URL, json={"token": TOKEN, "row": [date_jour, dep, arr, info_d, px_min, da_ret, dr_ret, comp_ret, ag_ret]}, timeout=30)
-            time.sleep(10)
+    cdr = {"dater
